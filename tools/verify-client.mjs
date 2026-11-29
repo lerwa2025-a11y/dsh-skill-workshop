@@ -630,6 +630,13 @@ if (trashSource !== undefined) {
 check('both detail pages translate the summary', (trashSource.match(/field: 'description'|'description'\)/gu) ?? []).length >= 2, String((trashSource.match(/useTranslation\(props\.context, '[a-z]+', props\.skillKey, 'description'\)/gu) ?? []).length))
 check('the summary control has its own label', trashSource.includes("'translate.short'"))
 
+// ----------------------------------------- openFolder & simplified purge dialog
+
+check('client defines openFolder API', trashSource.includes("request('/open-folder'"))
+check('detail header renders open-folder button', trashSource.includes("t('skills.openFolder')"))
+const purgeBlock = trashSource.slice(trashSource.indexOf('function PurgeDialog'), trashSource.indexOf('const settingsStore'))
+check('purge dialog confirms directly without name input', !purgeBlock.includes('trash.confirmName') && !purgeBlock.includes('name !== props.entry.name'))
+
 // ------------------------------------------------------------ summary
 
 const failed = results.filter((entry) => !entry.ok)

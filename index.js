@@ -26,6 +26,7 @@
  *     refused instead of silently overwriting an edit made from the CLI or by
  *     an Agent.
  */
+import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -1159,6 +1160,27 @@ async function translateFragment(service, text, target, sessionId, signal) {
   return out.join('\n\n')
 }
 
+/** Open a local file or directory in the OS file manager (Explorer / Finder / xdg-open). */
+function openInExplorer(targetPath, selectFile, config) {
+  if (typeof config?.openPath === 'function') {
+    return config.openPath({ targetPath, selectFile })
+  }
+  const argsFor = () => {
+    if (process.platform === 'win32') {
+      return selectFile ? ['explorer.exe', [`/select,${selectFile}`]] : ['explorer.exe', [targetPath]]
+    }
+    if (process.platform === 'darwin') {
+      return selectFile ? ['open', ['-R', selectFile]] : ['open', [targetPath]]
+    }
+    return ['xdg-open', [targetPath]]
+  }
+  const [cmd, args] = argsFor()
+  const child = spawn(cmd, args, { detached: true, stdio: 'ignore' })
+  child.on('error', () => {})
+  child.unref()
+  return { opened: targetPath, selected: selectFile ?? null }
+}
+
 export function apply(ctx, config = {}) {
   /*
    * `translator` is optional: a profile without that bundle must still render
@@ -1232,6 +1254,25 @@ export function apply(ctx, config = {}) {
     route('/plugin-skills', ['GET'], () => pluginSkills(ctx))
 
     route('/plugin-skills/skill', ['GET'], (_body, query) => pluginSkillDetail(ctx, query.get('key') ?? ''))
+
+    route('/open-folder', ['POST'], async (body) => {
+      const kind = body.kind === 'plugin' ? 'plugin' : body.kind === 'trash' ? 'trash' : 'own'
+      if (kind === 'trash') {
+        const id = text(body.id, '回收站标识', 300)
+        const dir = join(trashDir(), id)
+        if (!exists(dir)) throw new Error('回收站里没有这一项')
+        openInExplorer(dir, undefined, config)
+        return { opened: dir, path: dir }
+      }
+      const key = text(body.key, '技能标识', 300)
+      const found = kind === 'plugin' ? await pluginSkillDetail(ctx, key) : locate(config, key)
+      if (found === undefined) throw new Error('技能不存在或已被移除')
+      const dir = kind === 'own' && found.kind === 'bundle' ? found.dir : dirname(found.path)
+      if (!exists(dir)) throw new Error('本地目录不存在')
+      const selectFile = kind === 'own' && found.kind === 'file' ? found.path : found.path
+      openInExplorer(dir, selectFile, config)
+      return { opened: dir, path: found.path }
+    })
 
     /*
      * Translation of one skill's body. Both tabs read it, so the route takes
@@ -1340,7 +1381,12 @@ export function apply(ctx, config = {}) {
       const name = text(body.name, '分组名', 60)
       const state = readGroups()
       if (state.groups.some((group) => group.name === name)) throw new Error(`已有同名分组：${name}`)
-      const id = `g${Date.now().toString(36)}`
+      let id = `g${Date.now().toString(36)}`
+      if (state.groups.some((group) => group.id === id)) {
+        let suffix = 1
+        while (state.groups.some((group) => group.id === `${id}-${suffix}`)) suffix += 1
+        id = `${id}-${suffix}`
+      }
       state.groups.push({ id, name, order: state.groups.length, off: false })
       writeGroups(state)
       return { id, state }

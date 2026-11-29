@@ -544,6 +544,28 @@ const noTranslator = {
 }
 const bare = await import(`../index.js?no-translator=${Date.now()}`)
 bare.apply(noTranslator, {})
+// --------------------------------------------------------------- open-folder
+const openedCalls = []
+routes.clear()
+const openCtx = {
+  get: (name) => (name === 'skills' ? registry : undefined),
+  inject: (_services, run) => run({
+    effect: (factory) => factory(),
+    webServer: { register: (route) => { routes.set(route.path, route.handler); return () => {} } },
+  }),
+}
+const openMod = await import(`../index.js?open=${Date.now()}`)
+openMod.apply(openCtx, { openPath: (arg) => { openedCalls.push(arg); return arg } })
+
+const openOwn = await call('/skill-workshop/open-folder', { method: 'POST', body: { kind: 'own', key: alpha.key } })
+check('open-folder works for own skill', openOwn.status === 200 && openedCalls.length === 1 && openedCalls[0].targetPath === join(skillsRoot, 'alpha'), JSON.stringify(openOwn.body))
+
+const openPlugin = await call('/skill-workshop/open-folder', { method: 'POST', body: { kind: 'plugin', key: byName.get('demo-one')?.key } })
+check('open-folder works for plugin skill', openPlugin.status === 200 && openedCalls.length === 2, JSON.stringify(openPlugin.body))
+
+const openBad = await call('/skill-workshop/open-folder', { method: 'POST', body: { kind: 'own', key: 'no-such-skill' } })
+check('open-folder refuses unknown skill', openBad.status === 400)
+
 const missing = await call('/skill-workshop/translate', { method: 'POST', body: { kind: 'own', key: 'user-dsh:file:flat', target: 'en' } })
 check('a missing translator is reported, not thrown', missing.status === 400 && String(missing.body?.error ?? '').includes('翻译服务'), JSON.stringify(missing.body).slice(0, 160))
 

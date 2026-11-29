@@ -128,26 +128,16 @@ window.__ModuleLoader__.load({
       'group.mixedHint': '组内部分技能是关的，点一下会全部打开',
       'group.switchedOn': '已打开「{name}」的 {count} 个技能。',
       'group.switchedOff': '已关闭「{name}」的 {count} 个技能。',
-      'group.confirmOffTitle': '关闭分组「{name}」',
-      'group.confirmOffBody': '会逐个改写 {count} 个技能的 SKILL.md，让 DSH 不再加载它们。中途失败会如实报告。',
-      'group.confirmOnTitle': '打开分组「{name}」',
-      'group.confirmOnBody': '会逐个改写 {count} 个技能，恢复它们各自原来的调用方式。',
-      'group.switchOn': '全部打开',
-      'group.switchOff': '全部关闭',
-      'group.skipped': '（{count} 个被同名技能覆盖，已跳过）',
-      'group.failedTitle': '失败的技能',
-      'group.confirmOffTitle': 'Turn off group "{name}"',
-      'group.confirmOffBody': 'Rewrites the SKILL.md of {count} skills so DSH stops loading them. A partial run is reported honestly.',
-      'group.confirmOnTitle': 'Turn on group "{name}"',
-      'group.confirmOnBody': 'Rewrites {count} skills, restoring each one to its own invocation mode.',
-      'group.switchOn': 'Turn all on',
-      'group.switchOff': 'Turn all off',
-      'group.skipped': '({count} skipped: shadowed by a same-named skill)',
-      'group.failedTitle': 'Skills that failed',
+
+
       'group.partial': '「{name}」改了 {count} 个，{failed} 个失败（{reason}）。',
       'skills.shadowed': '被覆盖',
       'skills.shadowedBy': '这个技能被同名技能覆盖，DSH 实际加载的是 {key}。改它不会有任何效果。',
       'skills.files': '附带文件',
+      'detail.resources': '附带文件',
+      'skills.openFolder': '打开目录',
+      'skills.openFolderHint': '在系统文件管理器中打开本地技能目录',
+      'skills.openedFolder': '已在文件管理器中打开：{path}',
       'skills.removed': '已把 {name} 移进回收站。',
       'skills.removeTitle': '移进回收站',
       'skills.removeBody': '它会被移出技能目录，随时可以从回收站恢复。',
@@ -332,6 +322,10 @@ window.__ModuleLoader__.load({
       'skills.shadowed': 'Shadowed',
       'skills.shadowedBy': 'A same-named skill shadows this one; DSH loads {key}. Editing this file changes nothing.',
       'skills.files': 'Files',
+      'detail.resources': 'Files',
+      'skills.openFolder': 'Open folder',
+      'skills.openFolderHint': 'Open local skill folder in file explorer',
+      'skills.openedFolder': 'Opened in file explorer: {path}',
       'skills.removed': '{name} moved to the trash.',
       'skills.removeTitle': 'Move to the trash',
       'skills.removeBody': 'It leaves the skill folder and stays restorable from the trash.',
@@ -430,6 +424,7 @@ window.__ModuleLoader__.load({
       skill: (key) => request(`/skill?key=${encodeURIComponent(key)}`),
       pluginSkills: () => request('/plugin-skills'),
       pluginSkill: (key) => request(`/plugin-skills/skill?key=${encodeURIComponent(key)}`),
+      openFolder: (input) => request('/open-folder', { method: 'POST', body: JSON.stringify(input) }),
       translate: (input) => request('/translate', { method: 'POST', body: JSON.stringify(input) }),
       trash: () => request('/trash'),
       version: (key, id) => request(`/version?key=${encodeURIComponent(key)}&id=${encodeURIComponent(id)}`),
@@ -621,6 +616,16 @@ window.__ModuleLoader__.load({
     }
 
     /* ------------------------------------------------------------------- ui */
+
+    function IconFolder() {
+      return h('svg', { viewBox: '0 0 16 16', width: 13, height: 13, fill: 'none', 'aria-hidden': 'true' },
+        h('path', {
+          d: 'M1.8 4.2A1.2 1.2 0 0 1 3 3h3l1.3 1.4H13a1.2 1.2 0 0 1 1.2 1.2v6.2A1.2 1.2 0 0 1 13 13H3a1.2 1.2 0 0 1-1.2-1.2V4.2Z',
+          stroke: 'currentColor',
+          strokeWidth: 1.25,
+          strokeLinejoin: 'round',
+        }))
+    }
 
     function Button(props) {
       return h('button', {
@@ -1208,7 +1213,9 @@ window.__ModuleLoader__.load({
         h('header', { className: 'ssHead' },
           h('div', { className: 'ssMasthead' },
           h('div', { className: 'ssHeading' },
-            h('h2', null, t('page.title')),
+            h('div', { className: 'ssHeadingRow' },
+              h('span', { className: 'ssBrandBadge', 'aria-hidden': 'true' }, icon({ size: 15 })),
+              h('h2', null, t('page.title'))),
             h('p', null, t('page.description'))),
           h('div', { className: 'ssMastheadActions' },
             h('button', {
@@ -1650,6 +1657,15 @@ groupConfirm === null ? null : h(Confirm, {
           h('div', { className: 'ssDetailActions' },
             detail.description === '' ? null : h(Button, { variant: 'ghost', disabled: summary.busy, onClick: summary.run }, summary.label),
             h(Button, { variant: 'outline', disabled: translation.busy, onClick: translation.run }, translation.label),
+            h(Button, {
+              variant: 'outline',
+              title: t('skills.openFolderHint'),
+              onClick: () => {
+                void props.context.api.openFolder({ kind: 'plugin', key: detail.key })
+                  .then((res) => props.context.done(t('skills.openedFolder', { path: res.opened })))
+                  .catch((err) => props.context.fail(err))
+              },
+            }, h(IconFolder), t('skills.openFolder')),
             h(Tag, { tone: 'quiet' }, t('plugin.readonly')))),
         h('div', { className: 'ssInvocation' },
           h('span', { className: 'ssInvocationLabel' }, t('plugin.invocation')),
@@ -1924,7 +1940,17 @@ groupConfirm === null ? null : h(Confirm, {
               h('code', { title: skill.path }, skill.path),
               h('span', null, relative(t, skill.updatedAt)))),
           h('div', { className: 'ssDetailActions' },
-            usable ? h(Button, { variant: 'outline', onClick: () => props.context.useSkill(skill.name) }, t('skills.use')) : null,
+            usable ? h(Button, { variant: 'primary', onClick: () => props.context.useSkill(skill.name) }, t('skills.use')) : null,
+            h(Button, {
+              variant: 'outline',
+              disabled: busy,
+              title: t('skills.openFolderHint'),
+              onClick: () => {
+                void props.context.api.openFolder({ kind: 'own', key: skill.key })
+                  .then((res) => props.context.done(t('skills.openedFolder', { path: res.opened })))
+                  .catch((err) => props.context.fail(err))
+              },
+            }, h(IconFolder), t('skills.openFolder')),
             skill.description === '' ? null : h(Button, { variant: 'ghost', disabled: summary.busy, onClick: summary.run }, summary.label),
             h(Button, { variant: 'outline', disabled: translation.busy, onClick: translation.run }, translation.label),
             h(Button, { variant: 'outline', disabled: busy || shadowed, onClick: () => setEditing(skill.content) }, t('common.edit')),
@@ -2183,6 +2209,15 @@ groupConfirm === null ? null : h(Confirm, {
                 h(Tag, { tone: 'quiet' }, t(entry.kind === 'file' ? 'trash.file' : 'trash.bundle')))),
             h('span', { className: 'ssTrashActions' },
               h(Button, {
+                variant: 'ghost',
+                disabled: busy,
+                title: t('skills.openFolderHint'),
+                onClick: () => {
+                  void props.context.api.openFolder({ kind: 'trash', id: entry.id })
+                    .catch((err) => props.context.fail(err))
+                },
+              }, h(IconFolder), t('skills.openFolder')),
+              h(Button, {
                 variant: 'outline',
                 disabled: busy,
                 title: t('trash.restoreHint'),
@@ -2225,25 +2260,16 @@ groupConfirm === null ? null : h(Confirm, {
 
     function PurgeDialog(props) {
       const t = props.t
-      const [name, setName] = useState('')
-      return h(Modal, {
+      return h(Confirm, {
+        danger: true,
         title: t('trash.purgeTitle', { name: props.entry.name }),
-        description: t('trash.purgeBody'),
+        body: t('trash.purgeBody'),
+        confirmLabel: t('trash.purge'),
+        cancelLabel: t('common.cancel'),
+        busy: props.busy,
         onClose: props.onClose,
-        footer: [
-          h(Button, { key: 'cancel', variant: 'ghost', disabled: props.busy, onClick: props.onClose }, t('common.cancel')),
-          h(Button, {
-            key: 'ok',
-            variant: 'danger',
-            disabled: props.busy || name !== props.entry.name,
-            onClick: props.onConfirm,
-          }, t('trash.purge')),
-        ],
-      }, h(Field, { label: t('trash.confirmName', { name: props.entry.name }) }, (control) => h('input', {
-        ...control,
-        value: name,
-        onChange: (event) => setName(event.target.value),
-      })))
+        onConfirm: props.onConfirm,
+      })
     }
 
     /* --------------------------------------------------------------- settings */
