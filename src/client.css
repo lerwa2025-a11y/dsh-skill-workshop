@@ -383,13 +383,31 @@ html:not([data-platform]):not([data-windows-titlebar]) .ssShell { --ss-head-top:
   top: 0;
   z-index: 2;
   display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 10px 10px 9px;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 12px 10px;
   background: var(--ss-layer-1);
   border-bottom: 1px solid var(--ss-line);
 }
-.ssListBar > :first-child { min-width: 0; flex: 1; }
+.ssSearchWrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: 100%;
+}
+.ssSearchIcon {
+  position: absolute;
+  left: 10px;
+  color: var(--ss-faint);
+  pointer-events: none;
+}
+.ssSearchWrap .ssSearch { padding-left: 30px; }
+.ssListBarBtns {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.ssListBarBtns .ssButton { width: 100%; }
 
 .ssSearch {
   width: 100%;
@@ -415,17 +433,25 @@ html:not([data-platform]):not([data-windows-titlebar]) .ssShell { --ss-head-top:
 
 .ssListNote { margin: 0; padding: 20px 16px; color: var(--ss-faint); font-size: 12px; line-height: 18px; text-align: center; }
 
+.ssListGroup {
+  margin: 6px 10px 0;
+  border: 1px solid var(--ss-line);
+  border-radius: var(--ss-radius-md);
+  background: color-mix(in srgb, var(--ss-fill) 45%, var(--ss-layer-1));
+  overflow: hidden;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+.ssListGroup:hover { border-color: var(--ss-line-strong); }
 .ssListGroup h5 {
   display: flex;
   align-items: center;
-  margin: 8px 8px 2px;
-  padding: 2px 4px;
-  border-radius: var(--ss-radius-sm);
-  color: var(--ss-muted);
-  font-size: 11.5px;
+  margin: 0;
+  padding: 5px 8px;
+  color: var(--ss-text);
+  font-size: 12px;
   font-weight: 600;
   letter-spacing: .01em;
-  line-height: 18px;
+  line-height: 20px;
   transition: background-color 120ms ease;
 }
 .ssListGroup h5:hover { background: var(--ss-hover); }
@@ -485,12 +511,13 @@ html:not([data-platform]):not([data-windows-titlebar]) .ssShell { --ss-head-top:
 .ssRow[data-active]::before {
   content: '';
   position: absolute;
-  left: -1px;
-  top: 9px;
-  bottom: 9px;
+  left: 2px;
+  top: 8px;
+  bottom: 8px;
   width: 3px;
   border-radius: 999px;
   background: var(--ss-accent);
+  box-shadow: 0 0 8px color-mix(in srgb, var(--ss-accent) 60%, transparent);
 }
 .ssRow[data-selected] .ssIcon,
 .ssRow[data-active] .ssIcon {
@@ -616,8 +643,8 @@ html:not([data-platform]):not([data-windows-titlebar]) .ssShell { --ss-head-top:
   gap: 8px 12px;
   padding: 10px 14px;
   border-radius: var(--ss-radius-md);
-  background: var(--ss-fill);
-  border: 1px solid var(--ss-line);
+  background: color-mix(in srgb, var(--ss-warn) 7%, var(--ss-fill));
+  border: 1px solid color-mix(in srgb, var(--ss-warn) 28%, var(--ss-line));
 }
 .ssInvocationHint { flex: 1 1 100%; margin: 0; color: var(--ss-faint); font-size: 12px; line-height: 18px; }
 .ssInvocationLabel { color: var(--ss-text); font-size: 12px; font-weight: 500; line-height: 18px; }
@@ -970,7 +997,7 @@ html:not([data-platform]):not([data-windows-titlebar]) .ssShell { --ss-head-top:
 
 /* ---- groups --------------------------------------------------------------- */
 
-.ssListGroup { position: relative; border-radius: var(--ss-radius-md); transition: background-color 140ms ease; }
+.ssListGroup { position: relative; }
 .ssListTools { display: flex; justify-content: flex-end; margin: 6px 10px 0; }
 .ssListTools .ssLink { font-size: 11.5px; }
 

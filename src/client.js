@@ -630,6 +630,26 @@ window.__ModuleLoader__.load({
 
     /* ------------------------------------------------------------------- ui */
 
+    function IconSearch() {
+      return h('svg', { className: 'ssSearchIcon', viewBox: '0 0 16 16', width: 14, height: 14, fill: 'none', 'aria-hidden': 'true' },
+        h('circle', { cx: 7, cy: 7, r: 4.5, stroke: 'currentColor', strokeWidth: 1.3 }),
+        h('path', { d: 'm10.4 10.4 3.2 3.2', stroke: 'currentColor', strokeWidth: 1.3, strokeLinecap: 'round' }))
+    }
+
+    function IconEdit() {
+      return h('svg', { viewBox: '0 0 16 16', width: 13, height: 13, fill: 'none', 'aria-hidden': 'true' },
+        h('path', {
+          d: 'M11.3 2.3a1.4 1.4 0 0 1 2 2L5.6 12l-2.9.7.7-2.9 7.9-7.5Z',
+          stroke: 'currentColor', strokeWidth: 1.25, strokeLinejoin: 'round',
+        }))
+    }
+
+    function IconTranslate() {
+      return h('svg', { viewBox: '0 0 16 16', width: 13, height: 13, fill: 'none', 'aria-hidden': 'true' },
+        h('path', { d: 'M2.2 4h7.2M5.8 2.2V4m1.8 0c-.4 2.4-2 4.6-4.4 6M4.2 6.5c.8 1.2 1.9 2.2 3.2 3', stroke: 'currentColor', strokeWidth: 1.2, strokeLinecap: 'round' }),
+        h('path', { d: 'm9.2 13.5 2.3-5.8 2.3 5.8m-3.8-1.8h3', stroke: 'currentColor', strokeWidth: 1.2, strokeLinecap: 'round', strokeLinejoin: 'round' }))
+    }
+
     function IconFolder() {
       return h('svg', { viewBox: '0 0 16 16', width: 13, height: 13, fill: 'none', 'aria-hidden': 'true' },
         h('path', {
@@ -1477,16 +1497,19 @@ groupConfirm === null ? null : h(Confirm, {
 
       const list = h('aside', { className: 'ssList' },
         h('header', { className: 'ssListBar' },
-          h('input', {
-            type: 'search',
-            value: props.query,
-            placeholder: t('skills.search'),
-            'aria-label': t('skills.search'),
-            className: 'ssSearch',
-            onChange: (event) => props.setQuery(event.target.value),
-          }),
-          h(Button, { variant: 'outline', onClick: props.onCreateGroup, title: t('group.new') }, t('group.newShort')),
-          h(Button, { variant: 'outline', onClick: props.onCreate }, t('skills.new'))),
+          h('div', { className: 'ssSearchWrap' },
+            h(IconSearch),
+            h('input', {
+              type: 'search',
+              value: props.query,
+              placeholder: t('skills.search'),
+              'aria-label': t('skills.search'),
+              className: 'ssSearch',
+              onChange: (event) => props.setQuery(event.target.value),
+            })),
+          h('div', { className: 'ssListBarBtns' },
+            h(Button, { variant: 'outline', onClick: props.onCreateGroup, title: t('group.new') }, t('group.newShort')),
+            h(Button, { variant: 'primary', onClick: props.onCreate }, t('skills.new')))),
         (catalog.skills ?? []).length > 0 && visible.length === 0 ? h('p', { className: 'ssListNote' }, t('skills.noMatch')) : null,
         groups.length > 1 && needle === '' ? h('div', { className: 'ssListTools' },
           h('button', {
@@ -1853,7 +1876,7 @@ groupConfirm === null ? null : h(Confirm, {
               h('span', null, size(detail.bytes)))),
           h('div', { className: 'ssDetailActions' },
             detail.description === '' ? null : h(Button, { variant: 'ghost', disabled: summary.busy, onClick: summary.run }, summary.label),
-            h(Button, { variant: 'outline', disabled: translation.busy, onClick: translation.run }, translation.label),
+            h(Button, { variant: 'outline', disabled: translation.busy, onClick: translation.run }, h(IconTranslate), translation.label),
             h(Button, {
               variant: 'outline',
               title: t('skills.openFolderHint'),
@@ -2140,8 +2163,8 @@ groupConfirm === null ? null : h(Confirm, {
               },
             }, h(IconFolder), t('skills.openFolder')),
             skill.description === '' ? null : h(Button, { variant: 'ghost', disabled: summary.busy, onClick: summary.run }, summary.label),
-            h(Button, { variant: 'outline', disabled: translation.busy, onClick: translation.run }, translation.label),
-            h(Button, { variant: 'outline', disabled: busy || shadowed, onClick: () => setEditing(skill.content) }, t('common.edit')))),
+            h(Button, { variant: 'outline', disabled: translation.busy, onClick: translation.run }, h(IconTranslate), translation.label),
+            h(Button, { variant: 'outline', disabled: busy || shadowed, onClick: () => setEditing(skill.content) }, h(IconEdit), t('common.edit')))),
         h('div', { className: 'ssInvocation' },
           h('span', { className: 'ssInvocationLabel' }, t('invocation.label')),
           h('select', {
