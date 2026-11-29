@@ -120,6 +120,12 @@ window.__ModuleLoader__.load({
       'group.delete': '删除分组',
       'group.deleteTitle': '删除分组「{name}」',
       'group.deleteBody': '组里的技能会回到「未分组」，技能本身不受影响。',
+      'group.deleteSkills': '删除分组下所有技能',
+      'group.deleteSkillsTitle': '删除分组「{name}」下所有技能',
+      'group.deleteSkillsBody': '会把该分组下的 {count} 个技能全部移进回收站，随时可从回收站恢复。',
+      'group.deletedSkills': '已把「{name}」的 {count} 个技能移进回收站。',
+      'group.moveTo': '移动到分组',
+      'skills.deleteSkill': '删除技能',
       'group.created': '已新建分组「{name}」。',
       'group.renamed': '已重命名为「{name}」。',
       'group.deleted': '已删除分组「{name}」。',
@@ -294,6 +300,12 @@ window.__ModuleLoader__.load({
       'group.delete': 'Delete group',
       'group.deleteTitle': 'Delete group "{name}"',
       'group.deleteBody': 'Its skills return to Ungrouped; the skills themselves are untouched.',
+      'group.deleteSkills': 'Delete all skills in group',
+      'group.deleteSkillsTitle': 'Delete all skills in "{name}"',
+      'group.deleteSkillsBody': 'Moves all {count} skills in this group to the trash; they remain restorable.',
+      'group.deletedSkills': 'Moved {count} skills in "{name}" to the trash.',
+      'group.moveTo': 'Move to group',
+      'skills.deleteSkill': 'Delete skill',
       'group.created': 'Group "{name}" created.',
       'group.renamed': 'Renamed to "{name}".',
       'group.deleted': 'Group "{name}" deleted.',
@@ -442,6 +454,7 @@ window.__ModuleLoader__.load({
       assignGroup: (input) => request('/groups/assign', { method: 'POST', body: JSON.stringify(input) }),
       groupInvocation: (input) => request('/groups/invocation', { method: 'POST', body: JSON.stringify(input) }),
       reorderGroups: (ids) => request('/groups/reorder', { method: 'POST', body: JSON.stringify({ ids }) }),
+      deleteGroupSkills: (input) => request('/groups/delete-skills', { method: 'POST', body: JSON.stringify(input) }),
       settings: () => request('/settings'),
       settingsSave: (input) => request('/settings', { method: 'POST', body: JSON.stringify(input) }),
     }
@@ -870,6 +883,54 @@ window.__ModuleLoader__.load({
         menu)
     }
 
+
+    /** Right-click context menu portalled to `document.body`. */
+    function ContextMenu(props) {
+      const ref = useRef(null)
+      useEffect(() => {
+        const close = (event) => {
+          if (ref.current !== null && ref.current.contains(event.target)) return
+          props.onClose()
+        }
+        const onKey = (event) => {
+          if (event.key === 'Escape') props.onClose()
+        }
+        window.addEventListener('mousedown', close)
+        window.addEventListener('keydown', onKey)
+        window.addEventListener('scroll', props.onClose, true)
+        window.addEventListener('resize', props.onClose)
+        return () => {
+          window.removeEventListener('mousedown', close)
+          window.removeEventListener('keydown', onKey)
+          window.removeEventListener('scroll', props.onClose, true)
+          window.removeEventListener('resize', props.onClose)
+        }
+      }, [props.onClose])
+
+      const width = 188
+      const estHeight = Math.max(44, props.items.length * 32 + 12)
+      const left = Math.max(8, Math.min(props.x, (window.innerWidth || 1280) - width - 8))
+      const top = Math.max(8, Math.min(props.y, (window.innerHeight || 800) - estHeight - 8))
+
+      return createPortal(h('div', {
+        ref,
+        className: 'ssMenu ssMenuPortal',
+        role: 'menu',
+        style: { position: 'fixed', top: `${top}px`, left: `${left}px`, width: `${width}px` },
+      }, props.items.map((item, idx) => {
+        if (item.divider === true) return h('div', { key: `d-${idx}`, className: 'ssMenuDivider', role: 'separator' })
+        if (item.labelOnly === true) return h('div', { key: `l-${idx}`, className: 'ssMenuLabel' }, item.label)
+        return h('button', {
+          key: item.id,
+          type: 'button',
+          role: 'menuitem',
+          'data-danger': item.danger === true ? '' : undefined,
+          disabled: item.disabled === true,
+          onClick: () => { props.onClose(); props.onSelect(item.id) },
+        }, item.label)
+      })), document.body)
+    }
+
     function Confirm(props) {
       return h(Modal, {
         title: props.title,
@@ -915,9 +976,22 @@ window.__ModuleLoader__.load({
       const [groupDialog, setGroupDialog] = useState(null)
       const [groupBusy, setGroupBusy] = useState({})
       const [groupConfirm, setGroupConfirm] = useState(null)
+      const [skillDelete, setSkillDelete] = useState(null)
+      const [skillDeleteBusy, setSkillDeleteBusy] = useState(false)
       const [drag, setDrag] = useState(null)
 
       const refresh = useCallback(() => setRevision((value) => value + 1), [])
+      const lastFocusRef = useRef(0)
+      useEffect(() => {
+        const onFocus = () => {
+          const now = Date.now()
+          if (now - lastFocusRef.current < 3000) return
+          lastFocusRef.current = now
+          setRevision((value) => value + 1)
+        }
+        window.addEventListener('focus', onFocus)
+        return () => window.removeEventListener('focus', onFocus)
+      }, [])
       const [errorDetail, setErrorDetail] = useState(null)
       const fail = useCallback((reason, detail) => {
         setError(errorText(reason))
@@ -1150,6 +1224,29 @@ window.__ModuleLoader__.load({
         }
       }, [api, refresh, done, fail, t])
 
+      const deleteGroupSkills = useCallback(async (group) => {
+        try {
+          const result = await api.deleteGroupSkills({ id: group.id })
+          const count = result.deleted ?? 0
+          const failed = result.failed ?? []
+          const skipped = result.skipped ?? []
+          const note = skipped.length === 0 ? '' : ` ${t('group.skipped', { count: skipped.length })}`
+          if (failed.length === 0) {
+            done(t('group.deletedSkills', { name: group.name, count }) + note)
+          } else {
+            fail(t('group.partial', {
+              name: group.name,
+              count,
+              failed: failed.length,
+              reason: failed.slice(0, 3).map((item) => item.name).join('、') + (failed.length > 3 ? ' 等' : ''),
+            }) + note, failed)
+          }
+          refresh()
+        } catch (error) {
+          fail(error)
+        }
+      }, [api, refresh, done, fail, t])
+
       const context = useMemo(() => ({
         t,
         api,
@@ -1201,8 +1298,10 @@ window.__ModuleLoader__.load({
             onCreateGroup: () => setGroupDialog({ mode: 'create' }),
             groupAction: (group, id) => {
               if (id === 'rename') setGroupDialog({ mode: 'rename', group })
+              else if (id === 'deleteSkills') setGroupDialog({ mode: 'deleteSkills', group })
               else setGroupDialog({ mode: 'delete', group })
             },
+            onDeleteSkill: (skill) => setSkillDelete(skill),
             moveSkill,
           })
           : tab === 'plugin'
@@ -1233,7 +1332,7 @@ window.__ModuleLoader__.load({
                 d: 'M13.1 9.4a1.1 1.1 0 0 0 .2 1.2l.1.1a1.35 1.35 0 1 1-1.9 1.9l-.1-.1a1.1 1.1 0 0 0-1.2-.2 1.1 1.1 0 0 0-.67 1v.15a1.35 1.35 0 1 1-2.7 0v-.08a1.1 1.1 0 0 0-.72-1 1.1 1.1 0 0 0-1.2.2l-.1.1a1.35 1.35 0 1 1-1.9-1.9l.1-.1a1.1 1.1 0 0 0 .2-1.2 1.1 1.1 0 0 0-1-.67H2.4a1.35 1.35 0 1 1 0-2.7h.08a1.1 1.1 0 0 0 1-.72 1.1 1.1 0 0 0-.2-1.2l-.1-.1a1.35 1.35 0 1 1 1.9-1.9l.1.1a1.1 1.1 0 0 0 1.2.2h.05a1.1 1.1 0 0 0 .67-1V2.4a1.35 1.35 0 1 1 2.7 0v.08a1.1 1.1 0 0 0 .67 1 1.1 1.1 0 0 0 1.2-.2l.1-.1a1.35 1.35 0 1 1 1.9 1.9l-.1.1a1.1 1.1 0 0 0-.2 1.2v.05a1.1 1.1 0 0 0 1 .67h.15a1.35 1.35 0 1 1 0 2.7h-.08a1.1 1.1 0 0 0-1 .67Z',
                 stroke: 'currentColor', strokeWidth: 1.1, strokeLinejoin: 'round',
               }))),
-            h(Button, { variant: 'ghost', onClick: refresh }, t('common.refresh')))),
+            )),
           tabs),
         h('div', { className: 'ssBody' },
           error === null ? null : h('div', { className: 'ssAlert', role: 'alert' },
@@ -1279,6 +1378,20 @@ groupConfirm === null ? null : h(Confirm, {
               void deleteGroup(target)
             },
           })
+          : groupDialog.mode === 'deleteSkills'
+            ? h(Confirm, {
+              danger: true,
+              title: t('group.deleteSkillsTitle', { name: groupDialog.group.name }),
+              body: t('group.deleteSkillsBody', { count: groupDialog.group.skills.length }),
+              confirmLabel: t('group.deleteSkills'),
+              cancelLabel: t('common.cancel'),
+              onClose: () => setGroupDialog(null),
+              onConfirm: () => {
+                const target = groupDialog.group
+                setGroupDialog(null)
+                void deleteGroupSkills(target)
+              },
+            })
           : h(GroupDialog, {
             context,
             title: t(groupDialog.mode === 'rename' ? 'group.renameTitle' : 'group.createTitle'),
@@ -1286,6 +1399,29 @@ groupConfirm === null ? null : h(Confirm, {
             onClose: () => setGroupDialog(null),
             onSubmit: submitGroup,
           }),
+        skillDelete === null ? null : h(Confirm, {
+          danger: true,
+          title: t('skills.removeTitle'),
+          body: `${skillDelete.name} · ${t('skills.removeBody')}`,
+          confirmLabel: t('common.delete'),
+          cancelLabel: t('common.cancel'),
+          busy: skillDeleteBusy,
+          onClose: () => { if (!skillDeleteBusy) setSkillDelete(null) },
+          onConfirm: () => void (async () => {
+            setSkillDeleteBusy(true)
+            try {
+              await api.remove({ key: skillDelete.key, expectedHash: skillDelete.hash })
+              done(t('skills.removed', { name: skillDelete.name }))
+              if (selected === skillDelete.key) setSelected(undefined)
+              setSkillDelete(null)
+              refresh()
+            } catch (error) {
+              fail(error)
+            } finally {
+              setSkillDeleteBusy(false)
+            }
+          })(),
+        }),
         creating ? h(CreateDialog, {
           context,
           roots: (catalog?.roots ?? []).map((root) => root.kind),
@@ -1337,6 +1473,7 @@ groupConfirm === null ? null : h(Confirm, {
        * nothing is open.
        */
       const openCount = groups.filter((group) => props.expandedGroups.has(group.id)).length
+      const [contextMenu, setContextMenu] = useState(null)
 
       const list = h('aside', { className: 'ssList' },
         h('header', { className: 'ssListBar' },
@@ -1398,7 +1535,18 @@ groupConfirm === null ? null : h(Confirm, {
             },
             onDragEnd: () => props.onDragEnd(),
           },
-            h('h5', null, h('div', { className: 'ssGroupHead' },
+            h('h5', null, h('div', {
+              className: 'ssGroupHead',
+              onContextMenu: (event) => {
+                event.preventDefault()
+                setContextMenu({
+                  kind: 'group',
+                  group,
+                  x: event.clientX ?? 120,
+                  y: event.clientY ?? 120,
+                })
+              },
+            },
               // A grab handle is the affordance: a row you can drag without a
               // visible handle is a discovery problem, not a feature.
               /*
@@ -1447,15 +1595,7 @@ groupConfirm === null ? null : h(Confirm, {
               // a stray double click can never open a dialog by surprise.
               h('span', { className: 'ssGroupName' }, group.name),
               h('span', { className: 'ssGroupCount' }, group.skills.length)),
-              h(GroupSwitch, { context, group, cluster: props.groupBusy }),
-              group.virtual ? null : h(MoreMenu, {
-                label: t('common.more'),
-                items: [
-                  { id: 'rename', label: t('group.rename') },
-                  { id: 'delete', label: t('group.delete'), danger: true },
-                ],
-                onSelect: (id) => props.groupAction(group, id),
-              }))),
+              h(GroupSwitch, { context, group, cluster: props.groupBusy }))),
             expanded ? group.skills.map((skill) => h(SkillRow, {
               key: skill.key,
               context,
@@ -1464,7 +1604,16 @@ groupConfirm === null ? null : h(Confirm, {
               onSelect: () => props.setSelected(skill.key),
               groups: catalog.groups ?? [],
               groupId: group.id,
-              onMove: (groupId) => props.moveSkill(skill, groupId),
+              onContextMenu: (event) => {
+                event.preventDefault()
+                setContextMenu({
+                  kind: 'skill',
+                  skill,
+                  groupId: group.id,
+                  x: event.clientX ?? 120,
+                  y: event.clientY ?? 120,
+                })
+              },
             })) : null)
         }),
 
@@ -1487,7 +1636,55 @@ groupConfirm === null ? null : h(Confirm, {
               onDeleted: () => props.setSelected(undefined),
             }))
 
-      return h('div', { className: 'ssSplit ssSkillsSplit' }, list, pane)
+      const ctxNode = contextMenu === null ? null : contextMenu.kind === 'group'
+        ? h(ContextMenu, {
+          x: contextMenu.x,
+          y: contextMenu.y,
+          onClose: () => setContextMenu(null),
+          items: [
+            ...(contextMenu.group.virtual ? [] : [
+              { id: 'rename', label: t('group.rename') },
+              { id: 'delete', label: t('group.delete'), danger: true },
+              { divider: true },
+            ]),
+            {
+              id: 'deleteSkills',
+              label: t('group.deleteSkills'),
+              danger: true,
+              disabled: contextMenu.group.skills.length === 0,
+            },
+          ],
+          onSelect: (id) => props.groupAction(contextMenu.group, id),
+        })
+        : h(ContextMenu, {
+          x: contextMenu.x,
+          y: contextMenu.y,
+          onClose: () => setContextMenu(null),
+          items: [
+            ...(((catalog.groups ?? []).length > 0 || contextMenu.groupId !== UNGROUPED)
+              ? [{ labelOnly: true, label: t('group.moveTo') }]
+              : []),
+            ...(catalog.groups ?? [])
+              .filter((g) => g.id !== contextMenu.groupId)
+              .map((g) => ({ id: `move:${g.id}`, label: g.name })),
+            ...(contextMenu.groupId === UNGROUPED ? [] : [{ id: `move:${UNGROUPED}`, label: t('group.ungrouped') }]),
+            ...(((catalog.groups ?? []).filter((g) => g.id !== contextMenu.groupId).length > 0 || contextMenu.groupId !== UNGROUPED)
+              ? [{ divider: true }]
+              : []),
+            {
+              id: 'deleteSkill',
+              label: t('skills.deleteSkill'),
+              danger: true,
+              disabled: contextMenu.skill.shadowedBy !== undefined,
+            },
+          ],
+          onSelect: (id) => {
+            if (id === 'deleteSkill') props.onDeleteSkill(contextMenu.skill)
+            else if (id.startsWith('move:')) void props.moveSkill(contextMenu.skill, id.slice(5))
+          },
+        })
+
+      return h('div', { className: 'ssSplit ssSkillsSplit' }, list, pane, ctxNode)
     }
 
     /**
@@ -1846,7 +2043,7 @@ groupConfirm === null ? null : h(Confirm, {
         }
       }
       const usable = on && skill.invocation.userInvocable
-      return h('div', { className: 'ssRow', draggable: false, 'data-selected': props.selected ? '' : undefined, 'data-off': on && skill.shadowedBy === undefined ? undefined : '' },
+      return h('div', { className: 'ssRow', draggable: false, onContextMenu: props.onContextMenu, 'data-selected': props.selected ? '' : undefined, 'data-off': on && skill.shadowedBy === undefined ? undefined : '' },
         h('button', { type: 'button', className: 'ssRowMain', onClick: props.onSelect },
           h('span', { className: 'ssIcon', 'aria-hidden': 'true' }, skill.name.slice(0, 1).toUpperCase()),
           h('span', { className: 'ssRowText' },
@@ -1874,16 +2071,7 @@ groupConfirm === null ? null : h(Confirm, {
             disabled: busy,
             onChange: (next) => { void toggle(next) },
           }),
-          props.onMove === undefined ? null : h(MoreMenu, {
-            label: t('common.more'),
-            items: [
-              // A row offers the groups it is not already in, so the menu never
-              // lists a move that would change nothing.
-              ...(props.groups ?? []).filter((group) => group.id !== props.groupId).map((group) => ({ id: group.id, label: group.name })),
-              ...(props.groupId === UNGROUPED ? [] : [{ id: UNGROUPED, label: t('group.ungrouped') }]),
-            ],
-            onSelect: (id) => props.onMove(id),
-          })))
+          ))
     }
 
     function SkillDetail(props) {
@@ -1953,12 +2141,7 @@ groupConfirm === null ? null : h(Confirm, {
             }, h(IconFolder), t('skills.openFolder')),
             skill.description === '' ? null : h(Button, { variant: 'ghost', disabled: summary.busy, onClick: summary.run }, summary.label),
             h(Button, { variant: 'outline', disabled: translation.busy, onClick: translation.run }, translation.label),
-            h(Button, { variant: 'outline', disabled: busy || shadowed, onClick: () => setEditing(skill.content) }, t('common.edit')),
-            h(MoreMenu, {
-              label: t('common.more'),
-              items: [{ id: 'remove', label: t('common.delete'), danger: true }],
-              onSelect: () => setDeleting(true),
-            }))),
+            h(Button, { variant: 'outline', disabled: busy || shadowed, onClick: () => setEditing(skill.content) }, t('common.edit')))),
         h('div', { className: 'ssInvocation' },
           h('span', { className: 'ssInvocationLabel' }, t('invocation.label')),
           h('select', {
@@ -2547,8 +2730,11 @@ groupConfirm === null ? null : h(Confirm, {
 
     const icon = (props) => h('span', { 'data-dsh-part': 'skill-workshop-icon', style: { display: 'inline-flex' } },
       h('svg', { viewBox: '0 0 16 16', width: props?.size ?? 16, height: props?.size ?? 16, fill: 'none', 'aria-hidden': 'true' },
-        h('path', { d: 'M8 1.6 9.9 5.6l4.4.6-3.2 3.1.75 4.4L8 11.7l-3.85 2 .75-4.4L1.7 6.2l4.4-.6L8 1.6Z', stroke: 'currentColor', strokeWidth: 1.2, strokeLinejoin: 'round' }),
-        h('circle', { cx: 8, cy: 8, r: 1.5, fill: 'currentColor' })))
+        h('path', {
+          d: 'M2.2 3.4A1.2 1.2 0 0 1 3.4 2.2h3.1c.6 0 1.2.3 1.5.8.3-.5.9-.8 1.5-.8h3.1a1.2 1.2 0 0 1 1.2 1.2v8.8a.6.6 0 0 1-.7.6c-1.4-.2-3-.1-4.3.7a1.5 1.5 0 0 1-1.6 0c-1.3-.8-2.9-.9-4.3-.7a.6.6 0 0 1-.7-.6V3.4Z',
+          stroke: 'currentColor', strokeWidth: 1.25, strokeLinejoin: 'round',
+        }),
+        h('path', { d: 'M8 3v10.2', stroke: 'currentColor', strokeWidth: 1.2, strokeLinecap: 'round' })))
 
     const CSS_ID = 'dsh-skill-workshop/styles'
 

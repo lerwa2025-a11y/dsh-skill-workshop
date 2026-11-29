@@ -758,6 +758,29 @@ function setGroupInvocation(config, groupId, on) {
   return { changed, failed, skipped, state: next }
 }
 
+/** Move every writable skill in a group (or ungrouped) to the trash. */
+function deleteGroupSkills(config, groupId) {
+  const state = readGroups()
+  const targets = skillsOfGroup(config, state, groupId)
+  if (targets.length === 0) return { deleted: 0, failed: [], skipped: [] }
+  const failed = []
+  const skipped = []
+  let deleted = 0
+  for (const skill of targets) {
+    if (skill.shadowedBy !== undefined) {
+      skipped.push({ key: skill.key, name: skill.name, shadowedBy: skill.shadowedBy })
+      continue
+    }
+    try {
+      deleteSkill(config, skill.key)
+      deleted += 1
+    } catch (error) {
+      failed.push({ key: skill.key, name: skill.name, reason: String(error instanceof Error ? error.message : error) })
+    }
+  }
+  return { deleted, failed, skipped }
+}
+
 /** One SKILL.md with the invocation keys rewritten to express `mode`. */
 function applyMode(content, mode) {
   const keys = keysForMode(mode)
@@ -947,7 +970,7 @@ function registersProvider(pkgDir) {
         walk(path, depth + 1)
         continue
       }
-      if (!/\.(?:js|mjs|cjs)$/u.test(entry.name)) continue
+      if (!/\.(?:js|mjs|cjs|ya?ml)$/u.test(entry.name)) continue
       budget -= 1
       try {
         if (statSync(path).size > 3 * 1024 * 1024) continue
@@ -1469,6 +1492,12 @@ export function apply(ctx, config = {}) {
       if (typeof body.on !== 'boolean') throw new Error('启停参数不完整')
       if (id !== UNGROUPED && !readGroups().groups.some((group) => group.id === id)) throw new Error('分组不存在')
       return setGroupInvocation(config, id, body.on)
+    })
+
+    route('/groups/delete-skills', ['POST'], (body) => {
+      const id = text(body.id, '分组标识', 100)
+      if (id !== UNGROUPED && !readGroups().groups.some((group) => group.id === id)) throw new Error('分组不存在')
+      return deleteGroupSkills(config, id)
     })
   })
 }

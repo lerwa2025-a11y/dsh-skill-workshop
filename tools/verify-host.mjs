@@ -319,6 +319,19 @@ check('create without a group reports the ungrouped bucket', plainCreate.body.gr
 const ungroupedAfter = (await call('/skill-workshop/catalog')).body
 check('a skill created without a group is ungrouped', ungroupedAfter.ungrouped.memberKeys.includes(plainCreate.body.key), JSON.stringify(ungroupedAfter.ungrouped.memberKeys))
 
+// ------------------------------------------------------ group delete-skills
+
+const purgeGroup = await call('/skill-workshop/groups/create', { method: 'POST', body: { name: '待清空组' } })
+const purgeGroupId = purgeGroup.body.id
+const toTrashOne = await call('/skill-workshop/skill/create', { method: 'POST', body: { name: 'g-trash-1', description: '待删1', root: 'user-dsh', group: purgeGroupId } })
+const toTrashTwo = await call('/skill-workshop/skill/create', { method: 'POST', body: { name: 'g-trash-2', description: '待删2', root: 'user-dsh', group: purgeGroupId } })
+const purgedGroupSkills = await call('/skill-workshop/groups/delete-skills', { method: 'POST', body: { id: purgeGroupId } })
+check('group delete-skills moves all members to trash', purgedGroupSkills.status === 200 && purgedGroupSkills.body.deleted === 2, JSON.stringify(purgedGroupSkills.body))
+const catalogAfterGroupPurge = (await call('/skill-workshop/catalog')).body.skills
+check('deleted group skills are absent from catalog', !catalogAfterGroupPurge.some((s) => s.key === toTrashOne.body.key || s.key === toTrashTwo.body.key))
+await call('/skill-workshop/groups/delete', { method: 'POST', body: { id: purgeGroupId } })
+await call('/skill-workshop/trash/empty', { method: 'POST', body: {} })
+
 // ------------------------------------------------------------ group delete
 
 const deleted = await call('/skill-workshop/groups/delete', { method: 'POST', body: { id: groupAId } })
@@ -369,8 +382,8 @@ mkdirSync(join(modules, 'demo-flat', 'skill'), { recursive: true })
 mkdirSync(join(modules, 'demo-noreg', 'skills', 'orphan'), { recursive: true })
 writeFileSync(join(profileDir, 'package.json'), JSON.stringify({
   name: 'dsh-profile-desktop',
-  dependencies: { 'demo-bundle': '1.0.0', 'demo-flat': '2.0.0', 'demo-noreg': '3.0.0' },
-  dsh: { profile: { bundles: ['demo-bundle', 'demo-flat', 'demo-noreg'] } },
+  dependencies: { 'demo-bundle': '1.0.0', 'demo-flat': '2.0.0', 'demo-noreg': '3.0.0', 'demo-yaml': '1.0.0' },
+  dsh: { profile: { bundles: ['demo-bundle', 'demo-flat', 'demo-noreg', 'demo-yaml'] } },
 }, null, 2), 'utf8')
 
 /** Write one package: manifest, a source file with or without a provider, and skills. */
@@ -382,6 +395,10 @@ function writePackage(name, version, { provider = false, description = '' } = {}
 writePackage('demo-bundle', '1.0.0', { provider: true, description: '演示插件' })
 writePackage('demo-flat', '2.0.0', { provider: true })
 writePackage('demo-noreg', '3.0.0', { provider: false })
+mkdirSync(join(modules, 'demo-yaml', 'skills', 'yaml-skill'), { recursive: true })
+writeFileSync(join(modules, 'demo-yaml', 'package.json'), JSON.stringify({ name: 'demo-yaml', version: '1.0.0' }, null, 2), 'utf8')
+writeFileSync(join(modules, 'demo-yaml', 'cordis.patch.yml'), '- id: skill-filesystem\n  name: "@deepseek-ai/dsh-skill-filesystem"\n', 'utf8')
+writeFileSync(join(modules, 'demo-yaml', 'skills', 'yaml-skill', 'SKILL.md'), '---\nname: yaml-skill\ndescription: YAML挂载技能\n---\n\n# YAML\n', 'utf8')
 
 writeFileSync(join(modules, 'demo-bundle', 'skills', 'demo-one', 'SKILL.md'),
   '---\nname: demo-one\ndescription: 第一个插件技能\n---\n\n# Demo one\n', 'utf8')
@@ -418,10 +435,10 @@ const pluginAnswer = await call('/skill-workshop/plugin-skills')
 check('plugin skills route answers', pluginAnswer.status === 200, JSON.stringify(pluginAnswer.body).slice(0, 200))
 
 const pluginSkills = pluginAnswer.body?.skills ?? []
-check('plugin scan finds every bundled skill', pluginSkills.length === 4, String(pluginSkills.length))
+check('plugin scan finds every bundled skill', pluginSkills.length === 5, String(pluginSkills.length))
 check('plugin scan keeps both package layouts',
   pluginSkills.some((skill) => skill.name === 'demo-one') && pluginSkills.some((skill) => skill.name === 'demo-flat-skill'))
-check('plugin scan groups by package', new Set(pluginSkills.map((skill) => skill.package)).size === 3)
+check('plugin scan groups by package', new Set(pluginSkills.map((skill) => skill.package)).size === 4)
 check('plugin groups carry the manifest version', pluginAnswer.body?.plugins.find((group) => group.id === 'demo-bundle')?.version === '1.0.0')
 
 /*
@@ -433,6 +450,7 @@ const byName = new Map(pluginSkills.map((skill) => [skill.name, skill]))
 check('a listed skill reads as loaded', byName.get('demo-one')?.status === 'loaded', byName.get('demo-one')?.status)
 check('an unlisted skill of a registering package reads as scoped', byName.get('demo-two')?.status === 'scoped', byName.get('demo-two')?.status)
 check('a skill whose package never registers reads as unregistered', byName.get('orphan-skill')?.status === 'unregistered', byName.get('orphan-skill')?.status)
+check('a skill mounted via cordis.patch.yml reads as scoped', byName.get('yaml-skill')?.status === 'scoped', byName.get('yaml-skill')?.status)
 
 /*
  * The page reads one file through a route that re-derives its path from a

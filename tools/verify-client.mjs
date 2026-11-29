@@ -355,8 +355,8 @@ if (tree !== undefined) {
   const switches = findAll(grouped, (node) => node.props?.['aria-label'] === '启停分组「写作」')
   check('group switch renders with its own label', switches.length === 1, String(switches.length))
 
-  const rowMenus = findAll(grouped, (node) => node.props?.['aria-label'] === '更多')
-  check('rows and groups both offer a menu', rowMenus.length >= 2, String(rowMenus.length))
+  const groupHeads = findAll(grouped, (node) => node.props?.className === 'ssGroupHead' && typeof node.props?.onContextMenu === 'function')
+  check('groups support right-click context menu', groupHeads.length >= 2, String(groupHeads.length))
 
   /*
    * First run has no user groups, so the ungrouped bucket must open by itself:
@@ -379,11 +379,12 @@ if (tree !== undefined) {
    * the button looked dead was invisible to a structural assertion.
    */
   const before = portalCalls.length
-  if (rowMenus.length > 0) {
-    rowMenus[0].props.onClick()
-    await settleAll(pageElement)
-    const opened = findAll(await settleAll(pageElement), (node) => node.props?.role === 'menu')
-    check('opening a menu renders a menu', opened.length >= 1, String(opened.length))
+  if (groupHeads.length > 0) {
+    groupHeads[0].props.onContextMenu({ preventDefault: () => {}, clientX: 120, clientY: 120 })
+    const afterOpen = await settleAll(pageElement)
+    const opened = findAll(afterOpen, (node) => node.props?.role === 'menu')
+    check('right-clicking a group renders a menu', opened.length >= 1, String(opened.length))
+    check('group context menu offers delete-all-skills', texts(opened[0]).join(' | ').includes('删除分组下所有技能'))
     check('the menu is portalled out of the list', portalCalls.length > before, `${before} -> ${portalCalls.length}`)
     if (portalCalls.length > 0) check('the menu targets the document body', portalCalls[portalCalls.length - 1].target === document.body)
   }
