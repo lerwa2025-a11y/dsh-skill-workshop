@@ -670,7 +670,7 @@ window.__ModuleLoader__.load({
     }
 
     function Tag(props) {
-      return h('span', { className: 'ssTag', 'data-tone': props.tone ?? 'outline' }, props.children)
+      return h('span', { className: 'ssTag', 'data-tone': props.tone ?? 'outline', title: props.title }, props.children)
     }
 
     function Spinner(props) {
@@ -1837,7 +1837,12 @@ groupConfirm === null ? null : h(Confirm, {
             h('strong', null,
               h('span', null, skill.name),
               skill.shadowedBy === undefined ? null : h(Tag, { tone: 'quiet', title: skill.shadowedBy }, t('skills.shadowed')),
-              on && invocation !== 'both' ? h(Tag, { tone: 'outline' }, t(`invocation.${invocation}Short`)) : null),
+              // The short label names the mode; the title carries the same
+              // sentence the detail page spells out, for a row too narrow to
+              // hold it.
+              on && invocation !== 'both'
+                ? h(Tag, { tone: 'outline', title: t(`invocation.${invocation}Hint`, { name: skill.name }) }, t(`invocation.${invocation}Short`))
+                : null),
             h('small', null, skill.description))),
         h('div', { className: 'ssRowActions' },
           usable ? h('button', {
