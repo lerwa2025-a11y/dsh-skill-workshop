@@ -822,30 +822,57 @@ function profileDir() {
 }
 
 /**
- * Folders inside an installed package that may hold bundled skills.
+ * How deep under a package root a bundled skill may sit.
  *
- * A fixed list, not a recursive walk: these are the layouts packages actually
- * use, and walking a package like ds-bot would read thousands of files on a
- * page open.
+ * Four covers every layout seen so far — `<pkg>/skill`, `<pkg>/skills/<name>`,
+ * `<pkg>/src/host/skills/<name>`, and doclib's `<pkg>/skills/copy/<name>` —
+ * while keeping the walk away from pathological trees.
  */
-const SKILL_DIRS = ['skills', 'skill', 'lib/skills', 'src/host/skills', 'src/office/skills']
+const SKILL_MAX_DEPTH = 4
 
-/** Every SKILL.md under one candidate folder, or the folder's own when it is one skill. */
+/**
+ * Every SKILL.md under one package, found by a bounded recursive walk.
+ *
+ * This used to be a fixed list of folder names (`skills`, `skill`,
+ * `lib/skills`, `src/host/skills`, `src/office/skills`) read one level deep,
+ * which silently missed any package that grouped its skills by category:
+ * dsh-doclib keeps them in `skills/copy/<name>` and `skills/write/<name>`,
+ * and playwright-core in `lib/tools/skills/<name>`. Every new grouping meant
+ * another entry in the list, and a package could be shipped for weeks before
+ * anyone noticed its skills were absent from the page.
+ *
+ * Walking is cheap because it stops at the first hit: a directory holding a
+ * SKILL.md IS a skill, so there is nothing deeper to look for. Measured over
+ * every package a real profile installs, the whole scan is a few milliseconds
+ * and runs once per page load, behind `providerCache`.
+ *
+ * `node_modules` and dot-directories are skipped, so a package that vendors a
+ * dependency (or carries `.git`) is not walked through.
+ */
 function skillsIn(dir) {
-  if (!exists(dir)) return []
-  if (exists(join(dir, 'SKILL.md'))) return [{ file: join(dir, 'SKILL.md'), dir }]
   const found = []
-  let entries
-  try {
-    entries = readdirSync(dir, { withFileTypes: true })
-  } catch {
-    return []
+  const walk = (current, depth) => {
+    if (depth > SKILL_MAX_DEPTH) return
+    let entries
+    try {
+      entries = readdirSync(current, { withFileTypes: true })
+    } catch {
+      return
+    }
+    // This directory is itself one skill: record it and stop descending, so a
+    // skill that ships examples or sub-packages is not mistaken for several.
+    if (entries.some((entry) => entry.isFile() && entry.name === 'SKILL.md')) {
+      found.push({ file: join(current, 'SKILL.md'), dir: current })
+      return
+    }
+    for (const entry of entries) {
+      if (!entry.isDirectory()) continue
+      if (entry.name === 'node_modules' || entry.name.startsWith('.')) continue
+      walk(join(current, entry.name), depth + 1)
+    }
   }
-  for (const entry of entries) {
-    if (!entry.isDirectory() || entry.name.startsWith('.')) continue
-    const file = join(dir, entry.name, 'SKILL.md')
-    if (exists(file)) found.push({ file, dir: join(dir, entry.name) })
-  }
+  if (!exists(dir)) return found
+  walk(dir, 0)
   return found
 }
 
@@ -965,12 +992,7 @@ function pluginSkills(ctx) {
     if (exists(dir)) dirs.push({ name, dir })
   }
   for (const { name, dir } of dirs) {
-    const found = []
-    for (const sub of SKILL_DIRS) {
-      for (const item of skillsIn(join(dir, sub))) {
-        if (!found.some((existing) => existing.file === item.file)) found.push(item)
-      }
-    }
+    const found = skillsIn(dir)
     if (found.length === 0) continue
     let manifest = {}
     try {
