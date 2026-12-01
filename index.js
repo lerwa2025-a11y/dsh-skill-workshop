@@ -45,6 +45,31 @@ const NAME_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/u
  */
 const UNGROUPED = '__ungrouped__'
 
+/** 三个全局固定分组（不可删除、不可重命名、不可拖动） */
+const FIXED_GROUPS = [
+  { id: 'fixed:dsh', name: 'DSH 技能', fixed: true },
+  { id: 'fixed:shared', name: '公共技能', fixed: true },
+  { id: 'fixed:third-party', name: '第三方技能', fixed: true },
+]
+const FIXED_GROUP_IDS = new Set(FIXED_GROUPS.map((group) => group.id))
+
+/** 第三方工具技能目录白名单（目录存在即自动扫描，不存在静默跳过） */
+const THIRD_PARTY_TOOLS = [
+  { id: 'claude', label: 'Claude Code', dir: join(homedir(), '.claude', 'skills') },
+  { id: 'codex', label: 'Codex', dir: join(homedir(), '.codex', 'skills') },
+  { id: 'workbuddy', label: 'WorkBuddy', dir: join(homedir(), '.workbuddy', 'skills') },
+  { id: 'zcode', label: 'ZCode', dir: join(homedir(), '.zcode', 'skills') },
+  { id: 'cursor', label: 'Cursor', dir: join(homedir(), '.cursor', 'skills') },
+  { id: 'trae', label: 'Trae', dir: join(homedir(), '.trae', 'skills') },
+  { id: 'windsurf', label: 'Windsurf', dir: join(homedir(), '.windsurf', 'skills') },
+]
+
+function fixedBucketOf(rootKind) {
+  if (rootKind === 'user-dsh') return 'fixed:dsh'
+  if (rootKind === 'user-agents') return 'fixed:shared'
+  return 'fixed:third-party'
+}
+
 /** DSH home, resolved the way the official plugins resolve it. */
 function dshHome() {
   return process.env.DSH_HOME || join(homedir(), '.dsh')
@@ -154,6 +179,7 @@ function readGroups() {
       .map((group, index) => ({
         id: group.id,
         name: typeof group.name === 'string' && group.name.trim() !== '' ? group.name.trim().slice(0, 60) : `分组 ${index + 1}`,
+        parent: typeof group.parent === 'string' && FIXED_GROUP_IDS.has(group.parent) ? group.parent : 'fixed:dsh',
         order: Number.isFinite(group.order) ? group.order : index,
         off: group.off === true,
       }))
@@ -200,6 +226,9 @@ function roots(config) {
     { kind: 'user-dsh', dir: join(dshHome(), 'skills'), rank: 400 },
     { kind: 'user-agents', dir: join(agentsHome(), 'skills'), rank: 500 },
   ]
+  THIRD_PARTY_TOOLS.forEach((tool, idx) => {
+    list.push({ kind: `third-${tool.id}`, dir: tool.dir, rank: 600 + idx })
+  })
   for (const [index, dir] of (Array.isArray(config?.customRoots) ? config.customRoots : []).entries()) {
     if (typeof dir === 'string' && dir.trim() !== '') list.push({ kind: `custom-${index + 1}`, dir: dir.trim(), rank: 300 })
   }
@@ -510,6 +539,317 @@ function locateWritable(config, key) {
   return skill
 }
 
+/* --------------------------------------------------------------- workspaces */
+
+function workspacesFile() {
+  return join(dataDir(), 'workspaces.json')
+}
+
+function readWorkspaces() {
+  const raw = readText(workspacesFile())
+  if (raw === undefined) return []
+  try {
+    const parsed = JSON.parse(raw)
+    return Array.isArray(parsed) ? parsed.filter((dir) => typeof dir === 'string' && dir.trim() !== '') : []
+  } catch {
+    return []
+  }
+}
+
+function writeWorkspaces(list) {
+  const file = workspacesFile()
+  mkdirSync(dirname(file), { recursive: true })
+  const temp = `${file}.tmp`
+  writeFileSync(temp, JSON.stringify([...new Set(list)], null, 2), 'utf8')
+  renameSync(temp, file)
+}
+
+/** 从 DSH 磁盘 storages/workspace*.json 读取官方工作区注册表 */
+function readDshWorkspaceStorage() {
+  const results = []
+  const storagesDir = join(dshHome(), 'storages')
+  if (!exists(storagesDir)) return results
+  let entries = []
+  try { entries = readdirSync(storagesDir, { withFileTypes: true }) } catch { return results }
+  for (const entry of entries) {
+    if (!entry.isFile() || !/workspace.*\.json$/iu.test(entry.name)) continue
+    const raw = readText(join(storagesDir, entry.name))
+    if (raw === undefined) continue
+    try {
+      const parsed = JSON.parse(raw)
+      const visit = (node) => {
+        if (!node || typeof node !== 'object') return
+        if (Array.isArray(node)) { node.forEach(visit); return }
+        if (typeof node.path === 'string' && node.path.trim() !== '') {
+          results.push({ path: node.path.trim(), title: typeof node.title === 'string' ? node.title.trim() : undefined })
+        }
+        for (const val of Object.values(node)) {
+          if (val && typeof val === 'object') visit(val)
+        }
+      }
+      visit(parsed)
+    } catch { /* ignore malformed storage file */ }
+  }
+  return results
+}
+
+/** 从 DSH 持久化的会话日志 ($DSH_HOME/sessions/) 头部提取挂载的 cwd 工作区 */
+function readDshSessionCwds() {
+  const cwds = []
+  const sessionsRoot = join(dshHome(), 'sessions')
+  if (!exists(sessionsRoot)) return cwds
+  let budget = 200
+  const walk = (dir, depth) => {
+    if (depth > 3 || budget <= 0) return
+    let entries = []
+    try { entries = readdirSync(dir, { withFileTypes: true }) } catch { return }
+    for (const entry of entries) {
+      if (budget <= 0) return
+      const full = join(dir, entry.name)
+      if (entry.isDirectory()) {
+        walk(full, depth + 1)
+      } else if (entry.isFile() && /^session(?:\.v\d+)?\.jsonl$/iu.test(entry.name)) {
+        budget -= 1
+        try {
+          const text = readFileSync(full, 'utf8')
+          const firstLine = text.split('\n', 1)[0]?.trim()
+          if (!firstLine) continue
+          const header = JSON.parse(firstLine)
+          const cwd = header?.cwd ?? header?.header?.cwd ?? header?.meta?.cwd
+          if (typeof cwd === 'string' && cwd.trim() !== '') cwds.push(cwd.trim())
+        } catch { /* ignore unreadable session */ }
+      }
+    }
+  }
+  walk(sessionsRoot, 0)
+  return cwds
+}
+
+/** 自动探测 DSH 官方 workspaceRegistry、storages、sessions 及用户手动添加的工作区 */
+function detectWorkspaces(ctx, liveRegistry) {
+  const byNorm = new Map()
+  const add = (rawPath, title, source) => {
+    if (typeof rawPath !== 'string') return
+    const cleaned = rawPath.trim().replace(/[\/]+$/u, '')
+    if (cleaned === '' || !exists(cleaned)) return
+    const norm = process.platform === 'win32' ? cleaned.toLowerCase() : cleaned
+    const prev = byNorm.get(norm)
+    if (prev === undefined) {
+      byNorm.set(norm, { path: cleaned, title: title || basename(cleaned) || cleaned, source })
+    } else if (title && (!prev.title || prev.title === basename(prev.path))) {
+      prev.title = title
+    }
+  }
+
+  const tryRegistry = (reg) => {
+    if (!reg) return
+    let items
+    if (typeof reg.list === 'function') items = reg.list()
+    else if (typeof reg.getAll === 'function') items = reg.getAll()
+    else if (Array.isArray(reg)) items = reg
+    if (!Array.isArray(items)) return
+    for (const item of items) {
+      if (typeof item === 'string') add(item, undefined, 'registry')
+      else if (item && typeof item === 'object') {
+        const dir = item.path ?? item.dir ?? item.workspace ?? item.cwd
+        const title = typeof item.title === 'string' && item.title.trim() !== '' ? item.title.trim() : (typeof item.name === 'string' ? item.name.trim() : undefined)
+        add(dir, title, 'registry')
+      }
+    }
+  }
+
+  // 1. Live Cordis workspaceRegistry (injected or via ctx.get)
+  try { tryRegistry(liveRegistry) } catch { /* ignore */ }
+  if (typeof ctx?.get === 'function') {
+    for (const svcName of ['workspaceRegistry', 'workspace', 'workspaces', 'sessions', 'session']) {
+      try { tryRegistry(ctx.get(svcName)) } catch { /* optional service */ }
+    }
+  }
+
+  // 2. DSH disk storages ($DSH_HOME/storages/workspace*.json)
+  for (const rec of readDshWorkspaceStorage()) {
+    add(rec.path, rec.title, 'storage')
+  }
+
+  // 3. DSH persisted sessions ($DSH_HOME/sessions/**/session*.jsonl header cwd)
+  for (const cwd of readDshSessionCwds()) {
+    add(cwd, undefined, 'session')
+  }
+
+  // 4. Env & manual workspaces.json
+  if (typeof process.env.DSH_WORKSPACE === 'string') add(process.env.DSH_WORKSPACE, undefined, 'env')
+  for (const dir of readWorkspaces()) add(dir, undefined, 'manual')
+
+  return [...byNorm.values()]
+}
+
+function scanWorkspaceSkills(wsDir) {
+  const wsId = hash(wsDir).slice(0, 10)
+  const wsRoots = [
+    { kind: 'ws-dsh', dir: join(wsDir, '.dsh', 'skills'), rank: 100 },
+    { kind: 'ws-agents', dir: join(wsDir, '.agents', 'skills'), rank: 200 },
+  ]
+  const skills = []
+  for (const root of wsRoots) {
+    if (!exists(root.dir)) continue
+    let entries
+    try {
+      entries = readdirSync(root.dir, { withFileTypes: true })
+    } catch {
+      continue
+    }
+    for (const entry of entries) {
+      if (entry.name.startsWith('.')) continue
+      let file
+      let kind
+      let bundleDir
+      if (entry.isDirectory()) {
+        const candidate = join(root.dir, entry.name, 'SKILL.md')
+        if (!exists(candidate)) continue
+        file = candidate
+        bundleDir = join(root.dir, entry.name)
+        kind = 'bundle'
+      } else if (entry.isFile() && entry.name.toLowerCase().endsWith('.md')) {
+        file = join(root.dir, entry.name)
+        kind = 'file'
+      } else continue
+      const content = readText(file)
+      if (content === undefined) continue
+      const { values, body } = parseFrontmatter(content)
+      const fallbackName = basename(entry.name, '.md')
+      skills.push({
+        key: `ws:${wsId}:${root.kind}:${kind}:${fallbackName}`,
+        workspace: wsDir,
+        workspaceId: wsId,
+        name: typeof values.name === 'string' && values.name.trim() !== '' ? values.name.trim() : fallbackName,
+        description: typeof values.description === 'string' ? values.description : '',
+        root: root.kind,
+        rootPath: root.dir,
+        rank: root.rank,
+        kind,
+        path: file,
+        dir: bundleDir,
+        hash: hash(content),
+        bytes: Buffer.byteLength(content, 'utf8'),
+        invocation: invocationOf(values),
+        whenToUse: typeof values.whenToUse === 'string' && values.whenToUse !== '' ? values.whenToUse : undefined,
+        bodyLength: body.trim().length,
+        updatedAt: mtimeOf(file),
+      })
+    }
+  }
+  skills.sort((left, right) => left.name.localeCompare(right.name) || left.rank - right.rank)
+  const winner = new Map()
+  for (const skill of skills) {
+    if (!winner.has(skill.name)) winner.set(skill.name, skill.key)
+  }
+  for (const skill of skills) {
+    const best = winner.get(skill.name)
+    if (best !== skill.key) skill.shadowedBy = best
+  }
+  return skills
+}
+
+/** 查找全局技能或工作区技能 */
+function locateAny(ctx, config, key, liveRegistry) {
+  if (typeof key === 'string' && key.startsWith('ws:')) {
+    for (const ws of detectWorkspaces(ctx, liveRegistry)) {
+      const found = scanWorkspaceSkills(ws.path).find((skill) => skill.key === key)
+      if (found !== undefined) return found
+    }
+    return undefined
+  }
+  return locate(config, key)
+}
+
+function locateWritableAny(ctx, config, key, liveRegistry) {
+  const skill = locateAny(ctx, config, key, liveRegistry)
+  if (skill === undefined) throw new Error(`技能不存在或已被移除：${key}`)
+  if (skill.shadowedBy !== undefined) throw new Error(`这个技能被同名技能覆盖，DSH 加载的不是它：${skill.shadowedBy}`)
+  return skill
+}
+
+function detailAny(ctx, config, key, liveRegistry) {
+  const skill = locateAny(ctx, config, key, liveRegistry)
+  if (skill === undefined) throw new Error(`技能不存在或已被移除：${key}`)
+  return {
+    ...skill,
+    content: readText(skill.path) ?? '',
+    resources: skill.kind === 'bundle' ? resourcesOf(skill.dir) : [],
+    versions: listVersions(skill),
+  }
+}
+
+function deleteSkillAny(ctx, config, key, expectedHash, liveRegistry) {
+  const skill = locateWritableAny(ctx, config, key, liveRegistry)
+  const current = readText(skill.path)
+  if (current === undefined) throw new Error('技能文件已不存在，请刷新后重试')
+  if (typeof expectedHash === 'string' && hash(current) !== expectedHash) throw new Error('这个技能在你打开之后被改过，请刷新后再删除')
+  keepVersion(skill, current)
+  const id = `${Date.now()}-${skill.name}`.replace(/[^\w.-]/gu, '_')
+  const target = join(trashDir(), id)
+  mkdirSync(target, { recursive: true })
+  const source = skill.kind === 'bundle' ? skill.dir : skill.path
+  moveInto(source, join(target, basename(source)))
+  const meta = {
+    id,
+    name: skill.name,
+    key: skill.key,
+    root: skill.root,
+    kind: skill.kind,
+    originalPath: source,
+    trashedAt: new Date().toISOString(),
+    bytes: skill.kind === 'bundle' ? directoryBytes(join(target, basename(source))) : skill.bytes,
+    file: basename(source),
+  }
+  writeFileSync(join(target, 'meta.json'), JSON.stringify(meta, null, 2), 'utf8')
+  // A workspace skill that was the last one in its folder takes the folder with
+  // it; importing again recreates it. The trash entry keeps the original path,
+  // so restoring still works — the route below puts the folders back.
+  const prunedRoots = pruneEmptySkillRoots(skill)
+  if (prunedRoots.length > 0) {
+    meta.prunedRoots = prunedRoots
+    writeFileSync(join(target, 'meta.json'), JSON.stringify(meta, null, 2), 'utf8')
+  }
+  return meta
+}
+
+function setWorkspaceInvocation(wsDir, on) {
+  const state = readGroups()
+  const targets = scanWorkspaceSkills(wsDir)
+  if (targets.length === 0) return { changed: 0, failed: [], skipped: [] }
+  const next = { ...state, previousMode: { ...state.previousMode } }
+  const failed = []
+  const skipped = []
+  let changed = 0
+  for (const skill of targets) {
+    if (skill.shadowedBy !== undefined) {
+      skipped.push({ key: skill.key, name: skill.name, shadowedBy: skill.shadowedBy })
+      continue
+    }
+    try {
+      const current = readText(skill.path)
+      if (current === undefined) throw new Error('文件已不存在')
+      const mode = modeOf(skill.invocation)
+      if (on) {
+        const restore = next.previousMode[skill.key] ?? (mode === 'off' ? 'both' : mode)
+        if (mode === restore) continue
+        writeSkill(skill, applyMode(current, restore), undefined, false)
+        delete next.previousMode[skill.key]
+      } else {
+        if (mode === 'off') continue
+        next.previousMode[skill.key] = mode
+        writeSkill(skill, applyMode(current, 'off'), undefined, false)
+      }
+      changed += 1
+    } catch (error) {
+      failed.push({ key: skill.key, name: skill.name, reason: String(error instanceof Error ? error.message : error) })
+    }
+  }
+  writeGroups(next)
+  return { changed, failed, skipped }
+}
+
 function versionDir(skill) {
   return join(versionsDir(), hash(skill.key).slice(0, 16))
 }
@@ -626,6 +966,43 @@ function deleteSkill(config, key, expectedHash) {
   return meta
 }
 
+/**
+ * Drop the workspace skill folders a removal left empty.
+ *
+ * A workspace skill lives in `<ws>/.dsh/skills` or `<ws>/.agents/skills`, and
+ * importing one skill into a fresh project creates both levels. Removing that
+ * skill again used to leave `<ws>/.dsh` sitting there for good: an empty shell
+ * the user never asked for, and one that makes the project look like it still
+ * carries skills. Both levels are recreated by the import route, so taking them
+ * away costs nothing.
+ *
+ * `skills` goes first; the `.dsh` / `.agents` wrapper follows only when nothing
+ * else lives inside it, so sessions and settings stored there stay.
+ */
+function pruneEmptySkillRoots(skill) {
+  const removed = []
+  if (typeof skill?.rootPath !== 'string' || skill.rootPath === '') return removed
+  // Only workspace roots are disposable: the global ones (`~/.dsh/skills`,
+  // `~/.agents/skills`) are DSH's own home and must keep existing.
+  if (!/^ws-/u.test(String(skill.root ?? ''))) return removed
+  const dir = skill.rootPath
+  try {
+    if (!exists(dir) || readdirSync(dir).length > 0) return removed
+    rmSync(dir, { recursive: true, force: true })
+    removed.push(dir)
+  } catch {
+    return removed
+  }
+  const parent = dirname(dir)
+  if (basename(parent) !== '.dsh' && basename(parent) !== '.agents') return removed
+  try {
+    if (!exists(parent) || readdirSync(parent).length > 0) return removed
+    rmSync(parent, { recursive: true, force: true })
+    removed.push(parent)
+  } catch { /* keep whatever is left */ }
+  return removed
+}
+
 /** Put one trash entry back where it came from, or into an explicit folder. */
 function restoreTrash(id, targetDir) {
   const dir = join(trashDir(), id)
@@ -674,7 +1051,7 @@ function createSkill(config, input) {
    * group honest: the page then opens exactly the group the skill is in
    * instead of guessing after a refresh.
    */
-  if (typeof input.group === 'string' && input.group !== '' && input.group !== UNGROUPED) {
+  if (typeof input.group === 'string' && input.group !== '' && input.group !== UNGROUPED && !FIXED_GROUP_IDS.has(input.group)) {
     const state = readGroups()
     if (!state.groups.some((group) => group.id === input.group)) throw new Error('分组不存在')
     state.members[key] = input.group
@@ -688,9 +1065,20 @@ function createSkill(config, input) {
 /**
 
 /** Every skill key a group covers, read from a fresh scan. */
+function isPresetToolGroup(id) {
+  return typeof id === 'string' && id.startsWith('preset:third-')
+}
+
 function skillsOfGroup(config, state, groupId) {
-  const assigned = new Set(Object.values(state.members))
-  return scan(config).skills.filter((skill) => (groupId === UNGROUPED
+  const all = scan(config).skills
+  if (FIXED_GROUP_IDS.has(groupId)) {
+    return all.filter((skill) => fixedBucketOf(skill.root) === groupId)
+  }
+  if (isPresetToolGroup(groupId)) {
+    const rootKind = groupId.slice('preset:'.length)
+    return all.filter((skill) => skill.root === rootKind && !Object.hasOwn(state.members, skill.key))
+  }
+  return all.filter((skill) => (groupId === UNGROUPED
     ? !Object.hasOwn(state.members, skill.key)
     : state.members[skill.key] === groupId))
 }
@@ -1205,6 +1593,14 @@ function openInExplorer(targetPath, selectFile, config) {
 }
 
 export function apply(ctx, config = {}) {
+  let liveWorkspaceRegistry
+  try {
+    ctx.inject(['workspaceRegistry'], (wsCtx) => {
+      liveWorkspaceRegistry = wsCtx.workspaceRegistry
+      wsCtx.effect(() => () => { liveWorkspaceRegistry = undefined }, 'dsh-skill-workshop: workspaceRegistry')
+    })
+  } catch { /* optional service */ }
+
   /*
    * `translator` is optional: a profile without that bundle must still render
    * the page, so the route reports "unavailable" instead of the plugin failing
@@ -1246,9 +1642,15 @@ export function apply(ctx, config = {}) {
       const state = readGroups()
       const scanned = scan(config)
       const byGroup = new Map()
+      const validGroupMap = new Map(state.groups.map((g) => [g.id, g]))
       for (const skill of scanned.skills) {
+        const bucket = fixedBucketOf(skill.root)
+        skill.fixedGroup = bucket
         const groupId = state.members[skill.key]
-        if (typeof groupId === 'string') byGroup.set(groupId, [...(byGroup.get(groupId) ?? []), skill.key])
+        const targetGroup = typeof groupId === 'string' ? validGroupMap.get(groupId) : undefined
+        if (targetGroup !== undefined && targetGroup.parent === bucket) {
+          byGroup.set(groupId, [...(byGroup.get(groupId) ?? []), skill.key])
+        }
       }
       const groups = state.groups.map((group) => {
         const members = byGroup.get(group.id) ?? []
@@ -1258,15 +1660,58 @@ export function apply(ctx, config = {}) {
           status: groupStatus(scanned.skills.filter((skill) => members.includes(skill.key))),
         }
       })
+      const presetToolGroups = []
+      const fixedGroups = FIXED_GROUPS.map((fg) => {
+        const bucketSkills = scanned.skills.filter((skill) => skill.fixedGroup === fg.id)
+        const childGroups = groups.filter((group) => group.parent === fg.id)
+        const assignedInBucket = new Set(childGroups.flatMap((group) => group.memberKeys))
+        let directSkills = bucketSkills.filter((skill) => !assignedInBucket.has(skill.key))
+        if (fg.id === 'fixed:third-party') {
+          const remaining = []
+          const byTool = new Map()
+          for (const skill of directSkills) {
+            if (skill.root.startsWith('third-')) {
+              const list = byTool.get(skill.root) ?? []
+              list.push(skill)
+              byTool.set(skill.root, list)
+            } else {
+              remaining.push(skill)
+            }
+          }
+          for (const tool of THIRD_PARTY_TOOLS) {
+            const rootKind = `third-${tool.id}`
+            const members = byTool.get(rootKind)
+            if (!members || members.length === 0) continue
+            presetToolGroups.push({
+              id: `preset:${rootKind}`,
+              name: tool.label,
+              parent: 'fixed:third-party',
+              preset: true,
+              root: rootKind,
+              memberKeys: members.map((s) => s.key),
+              status: groupStatus(members),
+            })
+          }
+          directSkills = remaining
+        }
+        return {
+          ...fg,
+          memberKeys: bucketSkills.map((skill) => skill.key),
+          directKeys: directSkills.map((skill) => skill.key),
+          status: groupStatus(bucketSkills),
+        }
+      })
       const ungrouped = scanned.skills.filter((skill) => !Object.hasOwn(state.members, skill.key))
       return {
         ...scanned,
+        fixedGroups,
+        presetToolGroups,
         groups,
         ungrouped: { id: UNGROUPED, memberKeys: ungrouped.map((skill) => skill.key), status: groupStatus(ungrouped) },
       }
     })
 
-    route('/skill', ['GET'], (_body, query) => detail(config, query.get('key') ?? ''))
+    route('/skill', ['GET'], (_body, query) => detailAny(ctx, config, query.get('key') ?? '', liveWorkspaceRegistry))
 
     /*
      * Plugin skills are read-only on purpose: the files belong to the installed
@@ -1288,7 +1733,7 @@ export function apply(ctx, config = {}) {
         return { opened: dir, path: dir }
       }
       const key = text(body.key, '技能标识', 300)
-      const found = kind === 'plugin' ? await pluginSkillDetail(ctx, key) : locate(config, key)
+      const found = kind === 'plugin' ? await pluginSkillDetail(ctx, key) : locateAny(ctx, config, key, liveWorkspaceRegistry)
       if (found === undefined) throw new Error('技能不存在或已被移除')
       const dir = kind === 'own' && found.kind === 'bundle' ? found.dir : dirname(found.path)
       if (!exists(dir)) throw new Error('本地目录不存在')
@@ -1309,7 +1754,7 @@ export function apply(ctx, config = {}) {
       const target = typeof body.target === 'string' && body.target.trim() !== '' ? body.target.trim() : 'zh'
       if (!/^(?:auto|[a-zA-Z]{2,8}(?:-[a-zA-Z0-9]{1,8})*)$/u.test(target)) throw new Error('目标语言格式不正确')
       const sessionId = typeof body.sessionId === 'string' && body.sessionId !== '' ? body.sessionId : undefined
-      const found = kind === 'plugin' ? await pluginSkillDetail(ctx, key) : detail(config, key)
+      const found = kind === 'plugin' ? await pluginSkillDetail(ctx, key) : detailAny(ctx, config, key, liveWorkspaceRegistry)
       /*
        * Which text to send. The body is the instruction; the description is the
        * one-line summary shown above it and in the picker. They are separate
@@ -1331,7 +1776,7 @@ export function apply(ctx, config = {}) {
     })
 
     route('/version', ['GET'], (_body, query) => {
-      const skill = locate(config, query.get('key') ?? '')
+      const skill = locateAny(ctx, config, query.get('key') ?? '', liveWorkspaceRegistry)
       if (skill === undefined) throw new Error('技能不存在')
       const content = readText(join(versionDir(skill), `${text(query.get('id'), '版本标识', 200)}.md`))
       if (content === undefined) throw new Error('这一版内容已不存在')
@@ -1343,13 +1788,13 @@ export function apply(ctx, config = {}) {
     route('/skill/create', ['POST'], (body) => createSkill(config, body))
 
     route('/skill/save', ['POST'], (body) => {
-      const skill = locateWritable(config, text(body.key, '技能标识', 300))
+      const skill = locateWritableAny(ctx, config, text(body.key, '技能标识', 300), liveWorkspaceRegistry)
       if (typeof body.content !== 'string' || body.content === '') throw new Error('内容不能为空')
       return writeSkill(skill, body.content, body.expectedHash)
     })
 
     route('/skill/invocation', ['POST'], (body) => {
-      const skill = locateWritable(config, text(body.key, '技能标识', 300))
+      const skill = locateWritableAny(ctx, config, text(body.key, '技能标识', 300), liveWorkspaceRegistry)
       if (typeof body.modelInvocable !== 'boolean' || typeof body.userInvocable !== 'boolean') throw new Error('调用方式参数不完整')
       const current = readText(skill.path)
       if (current === undefined) throw new Error('技能文件已不存在，请刷新后重试')
@@ -1358,10 +1803,10 @@ export function apply(ctx, config = {}) {
       return writeSkill(skill, next, body.expectedHash, false)
     })
 
-    route('/skill/delete', ['POST'], (body) => deleteSkill(config, text(body.key, '技能标识', 300), body.expectedHash))
+    route('/skill/delete', ['POST'], (body) => deleteSkillAny(ctx, config, text(body.key, '技能标识', 300), body.expectedHash, liveWorkspaceRegistry))
 
     route('/version/restore', ['POST'], (body) => {
-      const skill = locateWritable(config, text(body.key, '技能标识', 300))
+      const skill = locateWritableAny(ctx, config, text(body.key, '技能标识', 300), liveWorkspaceRegistry)
       const content = readText(join(versionDir(skill), `${text(body.versionId, '版本标识', 200)}.md`))
       if (content === undefined) throw new Error('这一版内容已不存在')
       return writeSkill(skill, content, body.expectedHash)
@@ -1402,26 +1847,28 @@ export function apply(ctx, config = {}) {
 
     route('/groups/create', ['POST'], (body) => {
       const name = text(body.name, '分组名', 60)
+      const parent = typeof body.parent === 'string' && FIXED_GROUP_IDS.has(body.parent) ? body.parent : 'fixed:dsh'
       const state = readGroups()
-      if (state.groups.some((group) => group.name === name)) throw new Error(`已有同名分组：${name}`)
+      if (state.groups.some((group) => group.parent === parent && group.name === name)) throw new Error(`该板块下已有同名分组：${name}`)
       let id = `g${Date.now().toString(36)}`
       if (state.groups.some((group) => group.id === id)) {
         let suffix = 1
         while (state.groups.some((group) => group.id === `${id}-${suffix}`)) suffix += 1
         id = `${id}-${suffix}`
       }
-      state.groups.push({ id, name, order: state.groups.length, off: false })
+      state.groups.push({ id, name, parent, order: state.groups.length, off: false })
       writeGroups(state)
       return { id, state }
     })
 
     route('/groups/rename', ['POST'], (body) => {
       const id = text(body.id, '分组标识', 100)
+      if (FIXED_GROUP_IDS.has(id) || isPresetToolGroup(id)) throw new Error('固定或预设来源分组不允许重命名')
       const name = text(body.name, '分组名', 60)
       const state = readGroups()
       const group = state.groups.find((item) => item.id === id)
       if (group === undefined) throw new Error('分组不存在')
-      if (state.groups.some((item) => item.id !== id && item.name === name)) throw new Error(`已有同名分组：${name}`)
+      if (state.groups.some((item) => item.id !== id && item.parent === group.parent && item.name === name)) throw new Error(`已有同名分组：${name}`)
       group.name = name
       writeGroups(state)
       return state
@@ -1454,6 +1901,7 @@ export function apply(ctx, config = {}) {
 
     route('/groups/delete', ['POST'], (body) => {
       const id = text(body.id, '分组标识', 100)
+      if (FIXED_GROUP_IDS.has(id) || isPresetToolGroup(id)) throw new Error('固定或预设来源分组不允许删除')
       const state = readGroups()
       if (!state.groups.some((group) => group.id === id)) throw new Error('分组不存在')
       state.groups = state.groups.filter((group) => group.id !== id)
@@ -1472,10 +1920,12 @@ export function apply(ctx, config = {}) {
       const skill = locate(config, key)
       if (skill === undefined) throw new Error('技能不存在')
       const raw = body.group
-      if (raw === null || raw === undefined || raw === '' || raw === UNGROUPED) delete state.members[key]
+      if (raw === null || raw === undefined || raw === '' || raw === UNGROUPED || FIXED_GROUP_IDS.has(raw)) delete state.members[key]
       else {
         const groupId = text(raw, '分组标识', 100)
-        if (!state.groups.some((group) => group.id === groupId)) throw new Error('分组不存在')
+        const target = state.groups.find((group) => group.id === groupId)
+        if (target === undefined) throw new Error('分组不存在')
+        if (target.parent !== fixedBucketOf(skill.root)) throw new Error('只能移动到当前固定分组下的子分组')
         state.members[key] = groupId
       }
       writeGroups(state)
@@ -1490,14 +1940,90 @@ export function apply(ctx, config = {}) {
     route('/groups/invocation', ['POST'], (body) => {
       const id = text(body.id, '分组标识', 100)
       if (typeof body.on !== 'boolean') throw new Error('启停参数不完整')
-      if (id !== UNGROUPED && !readGroups().groups.some((group) => group.id === id)) throw new Error('分组不存在')
+      if (id !== UNGROUPED && !FIXED_GROUP_IDS.has(id) && !isPresetToolGroup(id) && !readGroups().groups.some((group) => group.id === id)) throw new Error('分组不存在')
       return setGroupInvocation(config, id, body.on)
     })
 
     route('/groups/delete-skills', ['POST'], (body) => {
       const id = text(body.id, '分组标识', 100)
-      if (id !== UNGROUPED && !readGroups().groups.some((group) => group.id === id)) throw new Error('分组不存在')
+      if (id !== UNGROUPED && !FIXED_GROUP_IDS.has(id) && !isPresetToolGroup(id) && !readGroups().groups.some((group) => group.id === id)) throw new Error('分组不存在')
       return deleteGroupSkills(config, id)
+    })
+
+    /* ----------------------------------------------------------- workspaces */
+
+    route('/workspaces', ['GET'], () => {
+      const saved = new Set(readWorkspaces().map((d) => (process.platform === 'win32' ? d.trim().replace(/[\\/]+$/u, '').toLowerCase() : d.trim().replace(/[\\/]+$/u, ''))))
+      const detected = detectWorkspaces(ctx, liveWorkspaceRegistry)
+      return {
+        workspaces: detected.map((ws) => {
+          const skills = scanWorkspaceSkills(ws.path)
+          const norm = process.platform === 'win32' ? ws.path.toLowerCase() : ws.path
+          return {
+            id: hash(ws.path).slice(0, 10),
+            name: ws.title || basename(ws.path) || ws.path,
+            path: ws.path,
+            source: ws.source,
+            manual: saved.has(norm),
+            status: groupStatus(skills),
+            skills,
+          }
+        }),
+      }
+    })
+
+    route('/workspaces/add', ['POST'], (body) => {
+      const dir = text(body.path, '工作区路径', 500)
+      if (!exists(dir)) throw new Error(`工作区目录不存在：${dir}`)
+      const list = readWorkspaces()
+      if (!list.includes(dir)) writeWorkspaces([...list, dir])
+      return { path: dir }
+    })
+
+    route('/workspaces/remove', ['POST'], (body) => {
+      const dir = text(body.path, '工作区路径', 500)
+      writeWorkspaces(readWorkspaces().filter((item) => item !== dir))
+      return { removed: dir }
+    })
+
+    route('/workspaces/import', ['POST'], (body) => {
+      const wsDir = text(body.workspace, '工作区路径', 500)
+      if (!exists(wsDir)) throw new Error(`工作区目录不存在：${wsDir}`)
+      const keys = Array.isArray(body.keys) ? body.keys.filter((k) => typeof k === 'string' && k !== '') : []
+      if (keys.length === 0) throw new Error('请至少选择一个全局技能')
+      const targetRoot = join(wsDir, '.dsh', 'skills')
+      mkdirSync(targetRoot, { recursive: true })
+      const imported = []
+      const skipped = []
+      for (const key of keys) {
+        const skill = locate(config, key)
+        if (skill === undefined) continue
+        const source = skill.kind === 'bundle' ? skill.dir : skill.path
+        const dest = join(targetRoot, basename(source))
+        if (exists(dest)) {
+          skipped.push(skill.name)
+          continue
+        }
+        cpSync(source, dest, { recursive: true })
+        imported.push(skill.name)
+      }
+      // Nothing landed (every key was stale), so the folder created above would
+      // be an empty `.dsh/skills` the project never asked for.
+      if (imported.length === 0) {
+        try {
+          if (exists(targetRoot) && readdirSync(targetRoot).length === 0) rmSync(targetRoot, { recursive: true, force: true })
+          const wrapper = join(wsDir, '.dsh')
+          if (exists(wrapper) && readdirSync(wrapper).length === 0) rmSync(wrapper, { recursive: true, force: true })
+        } catch { /* leave whatever is there */ }
+      }
+      return { imported, skipped, targetRoot }
+    })
+
+    route('/workspaces/invocation', ['POST'], (body) => {
+      const wsDir = text(body.workspace, '工作区路径', 500)
+      if (typeof body.on !== 'boolean') throw new Error('启停参数不完整')
+      if (!exists(wsDir)) throw new Error(`工作区目录不存在：${wsDir}`)
+      return setWorkspaceInvocation(wsDir, body.on)
     })
   })
 }

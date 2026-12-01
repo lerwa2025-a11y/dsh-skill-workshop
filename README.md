@@ -1,6 +1,6 @@
 # dsh-skill-workshop
 
-在 DSH 左侧栏放一个入口，管理本机技能：**技能**、**插件技能** 与 **回收站** 三个分区。
+在 DSH 左侧栏放一个入口，管理本机技能：**技能**、**工作区技能**、**插件技能** 与 **回收站** 四个分区。
 
 ## 归属
 
@@ -13,13 +13,13 @@
 
 - 不引用 mnemon 的任何代码、样式或服务；浏览器半只依赖 `react` 与 `react-dom`，宿主半只依赖 Node 内置模块。
 - 侧边栏入口、页面、文件读写、版本与回收站全部由本插件自己提供。
-- 三个分区：**技能**（本地技能，可编辑）、**插件技能**（随插件包发布，只读并标注加载状态）、**回收站**。
+- 四个分区：**技能**（本地技能，可编辑）、**工作区技能**（项目级技能，按工作区分组）、**插件技能**（随插件包发布，只读并标注加载状态）、**回收站**。
 
 问题与建议请提到[本仓库](https://github.com/lerwa2025-a11y/dsh-skill-workshop/issues)。
 
 ## 版本
 
-当前稳定版 **1.3.1**，见 [CHANGELOG.md](./CHANGELOG.md)。
+当前稳定版 **1.4.0**，见 [CHANGELOG.md](./CHANGELOG.md)。
 
 ```sh
 # 安装（Desktop profile；Web 端把 desktop 换成 web）
@@ -44,6 +44,21 @@ dsh plugin --profile desktop add dsh-skill-workshop
 - **新建**：指定名字、描述、技能目录与分组
 - **删除**：移进回收站
 
+**工作区技能**
+
+- 按工作区分组扫描项目级技能：每个工作区下的 `.dsh/skills` 与 `.agents/skills`
+- **工作区来源三路合并**：DSH 自己的工作区记录（`storages/workspace*.json`）、历史会话的工作目录、手动添加的路径；同一路径只出现一次
+- **从全局导入**：把全局技能复制一份独立副本进当前工作区，改动只影响副本；同名技能默认跳过
+- **整组启停**：按工作区一键打开／关闭其下所有技能的调用方式
+- **让 Agent 创建**：在当前工作区开一个新会话并填入创建提示词模板（不自动发送）
+- 删除规则与全局技能一致：本体移进插件内置回收站，可还原到原路径
+
+**固定分组与子分组**
+
+- 内置三个固定分组：**DSH 技能**（`~/.dsh/skills`）、**公共技能**（`~/.agents/skills`）、**第三方技能**
+- 第三方工具的技能按来源自动归组：Claude Code、Codex、WorkBuddy、ZCode、Cursor、Trae、Windsurf
+- 自定义分组可以挂到任一固定分组下（子分组），也可移出来直接挂在固定分组上
+
 **插件技能**
 
 - 第三个分区，按**插件包**分组列出随包发布的技能，**全只读**：不编辑、不删除、不进回收站
@@ -52,9 +67,11 @@ dsh plugin --profile desktop add dsh-skill-workshop
 
 **回收站**
 
-- 列出已删除的技能，含删除时间、体积、原路径
+- 列出已删除的技能，含删除时间、体积、原路径与来源（全局 / 工作区）
 - 恢复到原位置，或彻底删除
 - 支持清空整个回收站
+- **只此一处**：全局技能和工作区技能都移进插件内置的 `<DSH_HOME>/dsh-skill-workshop/trash/`，技能目录里不留残骸
+- **空目录一并回收**：删掉工作区最后一个技能后，空的 `.dsh/skills` 与空的 `.dsh` / `.agents` 外层目录会一起回收（外层里还有别的东西就保留），恢复或再次导入时自动重建
 
 **翻译**
 
@@ -101,6 +118,9 @@ Browser（client.js）                 Host（index.js）
 | `POST /skill-workshop/version/restore` | 恢复历史版本 |
 | `POST /skill-workshop/trash/{restore,purge,empty}` | 恢复 / 彻底删除 / 清空 |
 | `POST /skill-workshop/groups/{create,rename,delete,assign,reorder,invocation}` | 分组增删改名 / 移动技能 / 排序 / 整组启停 |
+| `POST /skill-workshop/groups/delete-skills` | 把某个分组的技能全部移进回收站 |
+| `GET /skill-workshop/workspaces` | 工作区列表与其下的技能（三路来源合并） |
+| `POST /skill-workshop/workspaces/{add,remove,import,invocation}` | 添加 / 移出列表 / 从全局导入 / 整组启停 |
 | `GET /skill-workshop/plugin-skills` | 插件自带技能，按包分组并标注加载状态 |
 | `GET /skill-workshop/plugin-skills/skill` | 单个插件技能的正文（路径由服务端重新扫描解析，不信任传入路径） |
 | `POST /skill-workshop/translate` | 翻译正文或简介（`field: 'body' \| 'description'`），长文自动分段 |
@@ -111,10 +131,12 @@ Browser（client.js）                 Host（index.js）
 
 | 路径 | 内容 |
 |---|---|
-| `~/.dsh/skills/`、`~/.agents/skills/` | 技能本体，插件只读写、不拥有 |
+| `~/.dsh/skills/`、`~/.agents/skills/` | 全局技能本体，插件只读写、不拥有 |
+| `<工作区>/.dsh/skills/`、`<工作区>/.agents/skills/` | 工作区技能本体；删空后目录会被回收，导入时重建 |
 | `~/.dsh/dsh-skill-workshop/versions/` | 历史版本 |
-| `~/.dsh/dsh-skill-workshop/trash/` | 回收站 |
+| `~/.dsh/dsh-skill-workshop/trash/` | 回收站（全局与工作区技能都在这里） |
 | `~/.dsh/dsh-skill-workshop/groups.json` | 分组、成员归属、上一档调用方式 |
+| `~/.dsh/dsh-skill-workshop/workspaces.json` | 手动添加的工作区路径 |
 | `~/.dsh/dsh-skill-workshop/settings.json` | 插件设置 |
 
 数据放在 DSH home 下，不放在插件目录里（`node_modules` 会被包管理器整体替换）。

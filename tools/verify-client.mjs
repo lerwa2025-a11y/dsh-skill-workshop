@@ -226,17 +226,67 @@ const ctx = {
 
 moduleExports.apply(ctx)
 
-check('locale namespace registered', dictionary?.ns === 'skillStudio' && dictionary.dicts.zh['tab.skills'] === '技能')
+check('locale namespace registered', dictionary?.ns === 'skillStudio' && dictionary.dicts.zh['tab.skills'] === '全局技能')
 check('styles installed once', styleTags.length === 1 && styleTags[0].textContent.includes('.ssShell'), String(styleTags.length))
+
+/*
+ * Both halves of every confirmation must exist in both languages. A missing
+ * entry falls back to the key itself, and a Chinese string pasted into the
+ * English table wins over the correct line below it — the group switches once
+ * shipped as `Turn on group "..."` inside the Chinese UI. Comparing the two
+ * key sets catches both shapes at once.
+ */
+const zhKeys = Object.keys(dictionary?.dicts?.zh ?? {}).sort()
+const enKeys = Object.keys(dictionary?.dicts?.en ?? {}).sort()
+const missingInEn = zhKeys.filter((key) => !enKeys.includes(key))
+const missingInZh = enKeys.filter((key) => !zhKeys.includes(key))
+check('every Chinese entry has an English one', missingInEn.length === 0, missingInEn.join(', '))
+check('every English entry has a Chinese one', missingInZh.length === 0, missingInZh.join(', '))
+const cjk = /[\u4e00-\u9fff]/u
+const leakedZh = enKeys.filter((key) => cjk.test(String(dictionary.dicts.en[key])))
+check('no Chinese text leaks into the English table', leakedZh.length === 0, leakedZh.map((key) => `${key}=${dictionary.dicts.en[key]}`).join(' | '))
+const leakedEn = zhKeys.filter((key) => /^[A-Z][a-z]+ [a-z]/u.test(String(dictionary.dicts.zh[key])))
+check('no English sentence leaks into the Chinese table', leakedEn.length === 0, leakedEn.join(', '))
+const groupDialogs = ['group.confirmOnTitle', 'group.confirmOnBody', 'group.confirmOffTitle', 'group.confirmOffBody', 'group.switchOn', 'group.switchOff', 'group.skipped', 'group.failedTitle']
+check('the group switches speak Chinese', groupDialogs.every((key) => cjk.test(String(dictionary.dicts.zh[key]))), groupDialogs.filter((key) => !cjk.test(String(dictionary.dicts.zh[key] ?? ''))).join(', '))
+
+/*
+ * The page also builds keys at run time, so a literal-to-literal diff is not
+ * enough: the families below are the exact lists the render path iterates, and
+ * every member must resolve in both tables.
+ */
+const families = {
+  'tab.': ['skills', 'workspace', 'plugin', 'trash'],
+  'invocation.': ['both', 'slash', 'model', 'off'],
+  'invocation.Hint': ['both', 'slash', 'model', 'off'],
+  'invocation.Short': ['both', 'slash', 'model', 'off'],
+  'plugin.': ['loaded', 'scoped', 'unregistered'],
+  'plugin.Hint': ['loaded', 'scoped', 'unregistered'],
+  'root.': ['user-dsh', 'user-agents', 'ws-dsh', 'ws-agents', 'third-claude', 'third-codex', 'third-workbuddy', 'third-zcode', 'third-cursor', 'third-trae', 'third-windsurf'],
+}
+const unresolved = []
+for (const [prefix, names] of Object.entries(families)) {
+  const hint = prefix.endsWith('Hint')
+  const short = prefix.endsWith('Short')
+  const head = hint ? prefix.slice(0, -4) : short ? prefix.slice(0, -5) : prefix
+  const tail = hint ? 'Hint' : short ? 'Short' : ''
+  for (const name of names) {
+    const key = `${head}${name}${tail}`
+    if (!(key in dictionary.dicts.zh) || !(key in dictionary.dicts.en)) unresolved.push(key)
+  }
+}
+check('keys built at run time resolve in both tables', unresolved.length === 0, unresolved.join(', '))
+
+
 check('injects main, sidebar and composer', ['main', 'sidebar.panellist', 'conversation.input.left'].every((slot) => injections.includes(slot)), injections.join(','))
 
 const main = registrations.find((entry) => entry.options.name === 'main')
 check('main panel keyed by id', main?.options.key === 'skill-workshop', JSON.stringify(main?.options))
 const sidebar = registrations.find((entry) => entry.options.name === 'sidebar.panellist')
 check('sidebar entry shares the id', sidebar?.options.id === main?.options.key)
-check('sidebar entry carries a label function', typeof sidebar?.options.label === 'function' && sidebar.options.label() === '技能工坊', sidebar?.options.label?.())
+check('sidebar entry carries a label function', typeof sidebar?.options.label === 'function' && sidebar.options.label() === '技能库', sidebar?.options.label?.())
 
-// A second plugin already owns a 技能管理 entry; an identical label would put
+// 旧版还有一份「技能管理」入口，本版改名「技能库」后不再与之重名。
 // two indistinguishable rows in the sidebar.
 check('sidebar label differs from the existing one', sidebar?.options.label?.() !== '技能管理')
 const bridge = registrations.find((entry) => entry.options.name === 'conversation.input.left')
@@ -330,10 +380,10 @@ if (tree !== undefined) {
   const joined = texts(tree).join(' | ')
   check('shell class present', tree.props.className === 'ssShell', tree.props.className)
   check('both tabs rendered', joined.includes('技能') && joined.includes('回收站'), joined.slice(0, 120))
-  check('title rendered', joined.includes('技能管理'))
+  check('title rendered', joined.includes('技能库'))
   // Groups start collapsed, so the list shows group names but no rows until one
   // is opened; the detail pane still shows the selected skill.
-  check('group names visible while collapsed', joined.includes('写作') && joined.includes('未分组'), joined.slice(0, 200))
+  check('group names visible while collapsed', joined.includes('写作') && joined.includes('DSH 技能'), joined.slice(0, 200))
   check('no rows are listed before a group is opened', !joined.includes('第二个技能'), joined.slice(0, 260))
   check('the selected skill still renders in the pane', joined.includes('第一个技能'))
 }
@@ -342,15 +392,15 @@ if (tree !== undefined) {
 
 if (tree !== undefined) {
   /*
-   * Groups are the reader's own, so the list must render them rather than the
-   * roots, and the ungrouped bucket must exist even when the Host sends none.
+   * Since 1.4.0 the list is three fixed buckets rather than the reader's own
+   * groups at the top level, so the fixed names must render even when the Host
+   * sends no `fixedGroups` at all — that is the shape an older Host returns.
    */
   const grouped = tree
   const strings = texts(grouped).join(' | ')
   check('group names render in the list', strings.includes('写作'), strings.slice(0, 200))
-  check('groups are collapsed on arrival', findAll(grouped, (node) => node.props?.['aria-expanded'] === true).length === 0, 'a group rendered expanded')
-  check('ungrouped bucket renders', strings.includes('未分组'))
-  check('a new-group control sits beside new-skill', strings.includes('分组') && strings.includes('新建技能'))
+  check('at most one bucket opens on arrival', findAll(grouped, (node) => node.props?.['aria-expanded'] === true).length <= 1, 'more than one group rendered expanded')
+  check('fixed groups render even when empty', strings.includes('公共技能') && strings.includes('第三方技能'))
 
   const switches = findAll(grouped, (node) => node.props?.['aria-label'] === '启停分组「写作」')
   check('group switch renders with its own label', switches.length === 1, String(switches.length))

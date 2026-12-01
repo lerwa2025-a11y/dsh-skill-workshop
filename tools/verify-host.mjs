@@ -13,6 +13,12 @@ import { join } from 'node:path'
 
 const home = mkdtempSync(join(tmpdir(), 'skill-studio-'))
 process.env.DSH_HOME = home
+/*
+ * Since 1.4.0 the scan also covers each third-party tool's own skills folder
+ * (`~/.codex/skills` and friends), which is a real directory on a developer's
+ * machine. Pointing them at a throwaway folder keeps the fixture count exact.
+ */
+process.env.DSH_AGENTS_HOME = join(home, 'agents')
 
 const results = []
 const check = (name, ok, detail) => {
@@ -90,7 +96,9 @@ writeFileSync(join(skillsRoot, 'flat.md'), '---\nname: flat\ndescription: 单文
 // ------------------------------------------------------------------ catalog
 
 const catalog = await call('/skill-workshop/catalog')
-check('catalog lists both shapes', catalog.body.skills.length === 2, JSON.stringify(catalog.body.skills.map((s) => s.name)))
+const ownShapes = catalog.body.skills.filter((skill) => skill.root === 'user-dsh')
+check('catalog lists both shapes', ownShapes.length === 2, JSON.stringify(catalog.body.skills.map((s) => s.name)))
+check('the catalog carries the fixed buckets', Array.isArray(catalog.body.fixedGroups) && catalog.body.fixedGroups.length === 3, JSON.stringify(catalog.body.fixedGroups?.map((fg) => fg.id)))
 const alpha = catalog.body.skills.find((skill) => skill.name === 'alpha')
 check('frontmatter description read', alpha.description === '第一个技能')
 check('invocation resolved', alpha.invocation.modelInvocable === false && alpha.invocation.userInvocable === true)
@@ -586,6 +594,61 @@ check('open-folder refuses unknown skill', openBad.status === 400)
 
 const missing = await call('/skill-workshop/translate', { method: 'POST', body: { kind: 'own', key: 'user-dsh:file:flat', target: 'en' } })
 check('a missing translator is reported, not thrown', missing.status === 400 && String(missing.body?.error ?? '').includes('翻译服务'), JSON.stringify(missing.body).slice(0, 160))
+
+// -------------------------------------------------------------- workspaces
+
+/*
+ * A workspace skill is trashed like any other, but the folders it lived in are
+ * not the user's idea of a skill: `<ws>/.dsh/skills` is created by the import
+ * and has to disappear again once the last skill leaves, or the project keeps
+ * an empty `.dsh` shell nobody asked for. The `.dsh` wrapper survives when it
+ * holds anything else.
+ */
+const wsOne = join(home, 'ws-one')
+mkdirSync(join(wsOne, '.dsh', 'skills', 'demo-ws'), { recursive: true })
+writeFileSync(join(wsOne, '.dsh', 'skills', 'demo-ws', 'SKILL.md'),
+  '---\nname: demo-ws\ndescription: 工作区技能\n---\n\n# Demo ws\n', 'utf8')
+const wsTwo = join(home, 'ws-two')
+mkdirSync(join(wsTwo, '.dsh', 'skills', 'demo-keep'), { recursive: true })
+writeFileSync(join(wsTwo, '.dsh', 'skills', 'demo-keep', 'SKILL.md'),
+  '---\nname: demo-keep\ndescription: 工作区技能二\n---\n\n# Keep\n', 'utf8')
+writeFileSync(join(wsTwo, '.dsh', 'settings.json'), '{}\n', 'utf8')
+await call('/skill-workshop/workspaces/add', { method: 'POST', body: { path: wsOne } })
+await call('/skill-workshop/workspaces/add', { method: 'POST', body: { path: wsTwo } })
+
+const wsList = await call('/skill-workshop/workspaces')
+const foundOne = wsList.body.workspaces.find((ws) => ws.path === wsOne && ws.skills.some((skill) => skill.name === 'demo-ws'))
+check('workspace skills are scanned', foundOne !== undefined, JSON.stringify(wsList.body.workspaces.map((ws) => ws.path)))
+const wsSkillOne = foundOne.skills.find((skill) => skill.name === 'demo-ws')
+const wsGone = await call('/skill-workshop/skill/delete', {
+  method: 'POST',
+  body: { key: wsSkillOne.key, expectedHash: wsSkillOne.hash },
+})
+check('a workspace skill is deleted into the trash', wsGone.status === 200 && !existsSync(join(wsOne, '.dsh', 'skills', 'demo-ws')), JSON.stringify(wsGone.body).slice(0, 160))
+check('the emptied .dsh/skills goes with it', !existsSync(join(wsOne, '.dsh', 'skills')), wsOne)
+check('the emptied .dsh wrapper goes too', !existsSync(join(wsOne, '.dsh')), wsOne)
+const trashAfter = await call('/skill-workshop/trash')
+const wsEntry = trashAfter.body.entries.find((entry) => entry.name === 'demo-ws')
+check('its trash entry records the pruned folders', wsEntry !== undefined && Array.isArray(wsEntry.prunedRoots) && wsEntry.prunedRoots.includes(join(wsOne, '.dsh', 'skills')), JSON.stringify(wsEntry ?? null).slice(0, 200))
+
+const wsListTwo = await call('/skill-workshop/workspaces')
+const foundTwo = wsListTwo.body.workspaces.find((ws) => ws.path === wsTwo)
+const wsSkillTwo = foundTwo.skills.find((skill) => skill.name === 'demo-keep')
+await call('/skill-workshop/skill/delete', { method: 'POST', body: { key: wsSkillTwo.key, expectedHash: wsSkillTwo.hash } })
+check('a non-empty .dsh wrapper is kept', !existsSync(join(wsTwo, '.dsh', 'skills')) && existsSync(join(wsTwo, '.dsh', 'settings.json')), wsTwo)
+
+const globalBefore = existsSync(skillsRoot)
+await call('/skill-workshop/skill/delete', { method: 'POST', body: { key: 'user-dsh:file:flat' } })
+check('a global skill never prunes the shared root', globalBefore && existsSync(skillsRoot), skillsRoot)
+
+const restoreWs = await call('/skill-workshop/trash/restore', { method: 'POST', body: { id: wsEntry.id } })
+check('restoring rebuilds the folders', restoreWs.status === 200 && existsSync(join(wsOne, '.dsh', 'skills', 'demo-ws', 'SKILL.md')), JSON.stringify(restoreWs.body).slice(0, 160))
+
+const wsEmpty = join(home, 'ws-empty')
+mkdirSync(wsEmpty, { recursive: true })
+await call('/skill-workshop/workspaces/add', { method: 'POST', body: { path: wsEmpty } })
+const importNothing = await call('/skill-workshop/workspaces/import', { method: 'POST', body: { workspace: wsEmpty, keys: ['no-such-key'] } })
+check('an import that lands nothing leaves no empty .dsh', importNothing.status === 200 && !existsSync(join(wsEmpty, '.dsh')), JSON.stringify(importNothing.body).slice(0, 160))
 
 rmSync(home, { recursive: true, force: true })
 

@@ -588,15 +588,39 @@ html:not([data-platform]):not([data-windows-titlebar]) .ssShell { --ss-head-top:
 
 .ssDetailHead {
   display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 16px;
+  flex-direction: column;
+  gap: 8px;
   padding-bottom: 14px;
   border-bottom: 1px solid var(--ss-line);
 }
-.ssDetailHead > div:first-child { display: grid; min-width: 0; gap: 6px; }
-.ssDetailHead h3 { margin: 0; overflow-wrap: anywhere; font-size: 18px; font-weight: 600; letter-spacing: -0.01em; line-height: 26px; }
-.ssDetailHead p { margin: 0; color: var(--ss-muted); font-size: 13px; line-height: 20px; }
+.ssDetailTitleRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  width: 100%;
+  min-width: 0;
+}
+.ssDetailTitleRow h3 {
+  flex: 1 1 160px;
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+  font-size: 18px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  line-height: 26px;
+}
+.ssDetailHead p {
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+  color: var(--ss-muted);
+  font-size: 13px;
+  line-height: 20px;
+  overflow-wrap: anywhere;
+}
 
 .ssDetailActions {
   display: flex;
@@ -998,7 +1022,7 @@ html:not([data-platform]):not([data-windows-titlebar]) .ssShell { --ss-head-top:
 /* ---- groups --------------------------------------------------------------- */
 
 .ssListGroup { position: relative; }
-.ssListTools { display: flex; justify-content: flex-end; margin: 6px 10px 0; }
+.ssListTools { display: flex; align-items: center; justify-content: space-between; margin: 8px 10px 4px; }
 .ssListTools .ssLink { font-size: 11.5px; }
 
 .ssGroupName { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -1174,3 +1198,197 @@ html:not([data-platform]):not([data-windows-titlebar]) .ssShell { --ss-head-top:
 
 .ssBody2 { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .ssBodyNote { margin: 0; font-size: 12px; line-height: 18px; }
+/* ---- skill library v2: trash button, fixed/sub groups, workspaces --------- */
+
+.ssTrashBtn {
+  width: auto;
+  padding: 0 10px;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 500;
+}
+.ssTrashBtn[data-active] {
+  color: var(--ss-accent);
+  background: color-mix(in srgb, var(--ss-accent) 12%, transparent);
+  border-color: color-mix(in srgb, var(--ss-accent) 28%, transparent);
+}
+
+.ssListToolsLabel {
+  color: var(--ss-faint);
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 18px;
+}
+
+.ssFixedGroup {
+  margin: 6px 8px 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  overflow: visible;
+}
+.ssFixedGroup:hover { border-color: transparent; }
+.ssFixedGroup > h5 {
+  padding: 6px 10px;
+  border: 1px solid var(--ss-line);
+  border-radius: var(--ss-radius-md);
+  background: color-mix(in srgb, var(--ss-fill) 78%, var(--ss-layer-1));
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ss-text);
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+.ssFixedGroup > h5:hover {
+  border-color: var(--ss-line-strong);
+  background: color-mix(in srgb, var(--ss-fill) 92%, var(--ss-layer-1));
+}
+.ssFixedIcon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+.ssFixedIcon[data-kind='fixed:dsh'] { color: var(--ss-success); }
+.ssFixedIcon[data-kind='fixed:shared'] { color: #60a5fa; }
+.ssFixedIcon[data-kind='fixed:third-party'] { color: #fbbf24; }
+
+.ssFixedBadge {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: 10.5px;
+  font-weight: 500;
+  line-height: 15px;
+  color: var(--ss-muted);
+  background: color-mix(in srgb, var(--ss-text) 8%, transparent);
+}
+.ssFixedGroup .ssGroupCount,
+.ssTreeChildren .ssGroupCount {
+  padding: 0 2px;
+  background: transparent;
+  color: var(--ss-faint);
+  font-size: 11.5px;
+  font-weight: 400;
+}
+.ssFixedGroup .ssGroupToggle > :nth-child(2) {
+  flex: 0 1 auto;
+}
+.ssGroupMetaSpacer {
+  flex: 1;
+  min-width: 4px;
+}
+
+.ssTreeChildren {
+  margin: 5px 0 4px 13px;
+  padding-left: 8px;
+  border-left: 1px solid var(--ss-line-strong);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ssSubGroup,
+.ssPresetGroup {
+  margin: 0;
+  border: 0;
+  border-radius: var(--ss-radius-sm);
+  background: transparent;
+  overflow: visible;
+}
+.ssSubGroup:hover,
+.ssPresetGroup:hover { border-color: transparent; }
+.ssSubGroup > h5,
+.ssPresetGroup > h5 {
+  padding: 4px 8px;
+  border-radius: var(--ss-radius-sm);
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--ss-text);
+  background: transparent;
+}
+.ssSubGroup > h5:hover,
+.ssPresetGroup > h5:hover {
+  background: var(--ss-hover);
+}
+.ssSubGroup .ssGroupToggle,
+.ssPresetGroup .ssGroupToggle {
+  gap: 6px;
+}
+.ssSubGroup .ssGroupToggle > :nth-child(2),
+.ssPresetGroup .ssGroupToggle > :nth-child(2) {
+  flex: 0 1 auto;
+}
+.ssPresetBadge {
+  flex: none;
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 500;
+  line-height: 14px;
+  color: var(--ss-faint);
+  background: color-mix(in srgb, var(--ss-text) 7%, transparent);
+}
+
+.ssWsToolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 6px 8px 4px;
+  border-top: 1px dashed var(--ss-line);
+}
+.ssWsToolbar .ssButton {
+  flex: 1 1 auto;
+  min-height: 26px;
+  padding: 0 8px;
+  font-size: 11.5px;
+}
+.ssWsPath {
+  display: block;
+  padding: 0 10px 4px;
+  color: var(--ss-faint);
+  font: 10.5px/15px var(--ss-code);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ssWsEmptyRow {
+  padding: 10px 12px;
+  color: var(--ss-faint);
+  font-size: 11.5px;
+  text-align: center;
+}
+
+.ssImportNote {
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border-radius: var(--ss-radius-md);
+  background: color-mix(in srgb, var(--ss-accent) 8%, var(--ss-fill));
+  border: 1px solid color-mix(in srgb, var(--ss-accent) 24%, transparent);
+  color: var(--ss-text);
+  font-size: 12px;
+  line-height: 18px;
+}
+.ssImportList {
+  display: grid;
+  gap: 4px;
+  max-height: 320px;
+  overflow-y: auto;
+  margin-top: 10px;
+  padding: 2px;
+}
+.ssImportItem {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--ss-line);
+  border-radius: var(--ss-radius-sm);
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+.ssImportItem:hover { background: var(--ss-hover); }
+.ssImportItem[data-disabled] { opacity: .55; cursor: default; }
+.ssImportItem input { margin-top: 3px; flex: none; }
+.ssImportItemText { display: grid; min-width: 0; flex: 1; gap: 2px; }
+.ssImportItemText strong { display: flex; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 600; }
+.ssImportItemText small { color: var(--ss-faint); font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
