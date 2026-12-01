@@ -233,7 +233,7 @@ window.__ModuleLoader__.load({
       'saved.toggle': '开关已更新。',
       'loadFailed': '读取失败',
       'retry': '重试',
-      'ws.add': '＋工作区',
+      'ws.add': '添加工作区',
       'ws.addTitle': '添加工作区目录',
       'ws.path': '工作区本地路径',
       'ws.pathHint': '例如 E:\\Projects\\my-app，将自动扫描其下的 .dsh/skills 与 .agents/skills。',
@@ -246,7 +246,7 @@ window.__ModuleLoader__.load({
       'ws.emptyBody': '打开项目或手动添加工作区路径后，即可按工作区分组管理项目技能。',
       'ws.select': '选一个工作区技能',
       'ws.selectBody': '从左侧选择任意工作区下的技能查看详情，或从全局技能导入副本。',
-      'ws.noSkills': '当前工作区暂无技能，可从全局导入或让 Agent 创建。',
+      'ws.noSkills': '暂无技能',
       'ws.importGlobal': '从全局导入',
       'ws.importTitle': '从全局技能导入到「{name}」',
       'ws.importNote': '说明：导入会复制一份独立副本到当前工作区（.dsh/skills/），以便你根据当前项目需求自定义改动，不会影响原全局技能。',
@@ -1963,6 +1963,9 @@ window.__ModuleLoader__.load({
       const allSkills = (data.workspaces ?? []).flatMap((ws) => ws.skills ?? [])
       const current = allSkills.find((skill) => skill.key === props.selected)
 
+      const visibleWs = workspaces.filter((ws) => needle === '' || ws.skills.length > 0 || ws.name.toLowerCase().includes(needle))
+      const openWsCount = visibleWs.filter((ws) => props.expandedWs.has(ws.id)).length
+
       const list = h('aside', { className: 'ssList' },
         h('header', { className: 'ssListBar' },
           h('div', { className: 'ssSearchWrap' },
@@ -1975,14 +1978,20 @@ window.__ModuleLoader__.load({
               className: 'ssSearch',
               onChange: (event) => props.setQuery(event.target.value),
             })),
-          h(Button, { variant: 'primary', onClick: props.onAddWorkspace }, t('ws.add'))),
+          h(Button, { variant: 'outline', onClick: props.onAddWorkspace }, h(IconFolderPlus), t('ws.add'))),
+        workspaces.length > 0 && needle === '' ? h('div', { className: 'ssListTools' },
+          h('span', { className: 'ssListToolsLabel' }, t('tab.workspace')),
+          h('button', {
+            type: 'button',
+            className: 'ssLink',
+            onClick: () => props.setExpandedWs(openWsCount === 0 ? new Set(visibleWs.map((w) => w.id)) : new Set()),
+            title: t('group.toggleAllHint'),
+          }, openWsCount === 0 ? t('group.expandAll') : t('group.collapseAll'))) : null,
         workspaces.length === 0
           ? h('p', { className: 'ssListNote' }, t('ws.empty'))
-          : workspaces
-            .filter((ws) => needle === '' || ws.skills.length > 0 || ws.name.toLowerCase().includes(needle))
-            .map((ws) => {
+          : visibleWs.map((ws) => {
               const expanded = needle !== '' || props.expandedWs.has(ws.id)
-              return h('section', { key: ws.id, className: 'ssListGroup' },
+              return h('section', { key: ws.id, className: 'ssListGroup ssWsGroup' },
                 h('h5', null, h('div', {
                   className: 'ssGroupHead',
                   onContextMenu: (event) => {
@@ -2003,11 +2012,13 @@ window.__ModuleLoader__.load({
                       return next
                     }),
                   },
-                  h('span', { 'aria-hidden': 'true' }, expanded ? '▾' : '▸'),
+                  h('span', { 'aria-hidden': 'true' }, expanded ? '⌄' : '›'),
+                  h('span', { className: 'ssWsIcon', 'aria-hidden': 'true' }, h(IconFolder)),
                   h('span', { className: 'ssGroupName' }, ws.name),
-                  h('span', { className: 'ssGroupCount' }, ws.skills.length)),
+                  h('span', { className: 'ssGroupCount' }, ws.skills.length),
+                  h('span', { className: 'ssGroupMetaSpacer' })),
                   h(GroupSwitch, { context, group: ws, cluster: props.groupBusy }))),
-                expanded ? h(React.Fragment, null,
+                expanded ? h('div', { className: 'ssTreeChildren' },
                   h('span', { className: 'ssWsPath', title: ws.path }, ws.path),
                   h('div', { className: 'ssWsToolbar' },
                     h(Button, { variant: 'outline', onClick: () => props.onImportGlobal(ws) }, h(IconImport), t('ws.importGlobal')),

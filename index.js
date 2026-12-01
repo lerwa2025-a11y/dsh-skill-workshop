@@ -630,7 +630,7 @@ function detectWorkspaces(ctx, liveRegistry) {
   const byNorm = new Map()
   const add = (rawPath, title, source) => {
     if (typeof rawPath !== 'string') return
-    const cleaned = rawPath.trim().replace(/[\/]+$/u, '')
+    const cleaned = rawPath.trim().replace(/[\\/]+$/u, '')
     if (cleaned === '' || !exists(cleaned)) return
     const norm = process.platform === 'win32' ? cleaned.toLowerCase() : cleaned
     const prev = byNorm.get(norm)
@@ -803,15 +803,34 @@ function deleteSkillAny(ctx, config, key, expectedHash, liveRegistry) {
     file: basename(source),
   }
   writeFileSync(join(target, 'meta.json'), JSON.stringify(meta, null, 2), 'utf8')
-  // A workspace skill that was the last one in its folder takes the folder with
-  // it; importing again recreates it. The trash entry keeps the original path,
-  // so restoring still works — the route below puts the folders back.
   const prunedRoots = pruneEmptySkillRoots(skill)
   if (prunedRoots.length > 0) {
     meta.prunedRoots = prunedRoots
     writeFileSync(join(target, 'meta.json'), JSON.stringify(meta, null, 2), 'utf8')
   }
   return meta
+}
+
+function pruneEmptySkillRoots(skill) {
+  const removed = []
+  if (typeof skill?.rootPath !== 'string' || skill.rootPath === '') return removed
+  if (!/^ws-/u.test(String(skill.root ?? ''))) return removed
+  const dir = skill.rootPath
+  try {
+    if (!exists(dir) || readdirSync(dir).length > 0) return removed
+    rmSync(dir, { recursive: true, force: true })
+    removed.push(dir)
+  } catch {
+    return removed
+  }
+  const parent = dirname(dir)
+  if (basename(parent) !== '.dsh' && basename(parent) !== '.agents') return removed
+  try {
+    if (!exists(parent) || readdirSync(parent).length > 0) return removed
+    rmSync(parent, { recursive: true, force: true })
+    removed.push(parent)
+  } catch { /* keep whatever is left */ }
+  return removed
 }
 
 function setWorkspaceInvocation(wsDir, on) {
@@ -964,43 +983,6 @@ function deleteSkill(config, key, expectedHash) {
   }
   writeFileSync(join(target, 'meta.json'), JSON.stringify(meta, null, 2), 'utf8')
   return meta
-}
-
-/**
- * Drop the workspace skill folders a removal left empty.
- *
- * A workspace skill lives in `<ws>/.dsh/skills` or `<ws>/.agents/skills`, and
- * importing one skill into a fresh project creates both levels. Removing that
- * skill again used to leave `<ws>/.dsh` sitting there for good: an empty shell
- * the user never asked for, and one that makes the project look like it still
- * carries skills. Both levels are recreated by the import route, so taking them
- * away costs nothing.
- *
- * `skills` goes first; the `.dsh` / `.agents` wrapper follows only when nothing
- * else lives inside it, so sessions and settings stored there stay.
- */
-function pruneEmptySkillRoots(skill) {
-  const removed = []
-  if (typeof skill?.rootPath !== 'string' || skill.rootPath === '') return removed
-  // Only workspace roots are disposable: the global ones (`~/.dsh/skills`,
-  // `~/.agents/skills`) are DSH's own home and must keep existing.
-  if (!/^ws-/u.test(String(skill.root ?? ''))) return removed
-  const dir = skill.rootPath
-  try {
-    if (!exists(dir) || readdirSync(dir).length > 0) return removed
-    rmSync(dir, { recursive: true, force: true })
-    removed.push(dir)
-  } catch {
-    return removed
-  }
-  const parent = dirname(dir)
-  if (basename(parent) !== '.dsh' && basename(parent) !== '.agents') return removed
-  try {
-    if (!exists(parent) || readdirSync(parent).length > 0) return removed
-    rmSync(parent, { recursive: true, force: true })
-    removed.push(parent)
-  } catch { /* keep whatever is left */ }
-  return removed
 }
 
 /** Put one trash entry back where it came from, or into an explicit folder. */
@@ -1972,17 +1954,24 @@ export function apply(ctx, config = {}) {
       }
     })
 
+    const normWsPath = (p) => {
+      const cleaned = p.trim().replace(/[\\/]+$/u, '')
+      return process.platform === 'win32' ? cleaned.toLowerCase() : cleaned
+    }
+
     route('/workspaces/add', ['POST'], (body) => {
-      const dir = text(body.path, '工作区路径', 500)
+      const dir = text(body.path, '工作区路径', 500).replace(/[\\/]+$/u, '')
       if (!exists(dir)) throw new Error(`工作区目录不存在：${dir}`)
       const list = readWorkspaces()
-      if (!list.includes(dir)) writeWorkspaces([...list, dir])
+      const targetNorm = normWsPath(dir)
+      if (!list.some((item) => normWsPath(item) === targetNorm)) writeWorkspaces([...list, dir])
       return { path: dir }
     })
 
     route('/workspaces/remove', ['POST'], (body) => {
       const dir = text(body.path, '工作区路径', 500)
-      writeWorkspaces(readWorkspaces().filter((item) => item !== dir))
+      const targetNorm = normWsPath(dir)
+      writeWorkspaces(readWorkspaces().filter((item) => normWsPath(item) !== targetNorm))
       return { removed: dir }
     })
 
@@ -2007,8 +1996,6 @@ export function apply(ctx, config = {}) {
         cpSync(source, dest, { recursive: true })
         imported.push(skill.name)
       }
-      // Nothing landed (every key was stale), so the folder created above would
-      // be an empty `.dsh/skills` the project never asked for.
       if (imported.length === 0) {
         try {
           if (exists(targetRoot) && readdirSync(targetRoot).length === 0) rmSync(targetRoot, { recursive: true, force: true })

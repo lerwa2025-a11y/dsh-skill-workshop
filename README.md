@@ -19,7 +19,7 @@
 
 ## 版本
 
-当前稳定版 **1.4.0**，见 [CHANGELOG.md](./CHANGELOG.md)。
+当前稳定版 **1.5.0**，见 [CHANGELOG.md](./CHANGELOG.md)。
 
 ```sh
 # 安装（Desktop profile；Web 端把 desktop 换成 web）
