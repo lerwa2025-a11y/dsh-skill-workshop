@@ -381,9 +381,10 @@ if (tree !== undefined) {
   check('shell class present', tree.props.className === 'ssShell', tree.props.className)
   check('both tabs rendered', joined.includes('技能') && joined.includes('回收站'), joined.slice(0, 120))
   check('title rendered', joined.includes('技能库'))
-  // Groups start collapsed, so the list shows group names but no rows until one
-  // is opened; the detail pane still shows the selected skill.
-  check('group names visible while collapsed', joined.includes('写作') && joined.includes('DSH 技能'), joined.slice(0, 200))
+  // v1.5.1：所有分组（含用户自建分组与固定分区）进场时一律收起，列表里只看到
+  // 固定分区名，用户分组的名字与行都不出现，直到手动展开。
+  check('fixed buckets visible while all groups start collapsed', joined.includes('DSH 技能') && joined.includes('公共技能'), joined.slice(0, 200))
+  check('user groups stay hidden until opened', !joined.includes('写作'), joined.slice(0, 200))
   check('no rows are listed before a group is opened', !joined.includes('第二个技能'), joined.slice(0, 260))
   check('the selected skill still renders in the pane', joined.includes('第一个技能'))
 }
@@ -398,19 +399,30 @@ if (tree !== undefined) {
    */
   const grouped = tree
   const strings = texts(grouped).join(' | ')
-  check('group names render in the list', strings.includes('写作'), strings.slice(0, 200))
-  check('at most one bucket opens on arrival', findAll(grouped, (node) => node.props?.['aria-expanded'] === true).length <= 1, 'more than one group rendered expanded')
+  check('group names render in the list', strings.includes('DSH 技能') && strings.includes('公共技能'), strings.slice(0, 200))
+  check('no bucket opens on arrival', findAll(grouped, (node) => node.props?.['aria-expanded'] === true).length === 0, 'a group rendered expanded')
   check('fixed groups render even when empty', strings.includes('公共技能') && strings.includes('第三方技能'))
 
-  const switches = findAll(grouped, (node) => node.props?.['aria-label'] === '启停分组「写作」')
-  check('group switch renders with its own label', switches.length === 1, String(switches.length))
+  /*
+   * v1.5.1：用户分组一律收起，列表里不再出现分组头，开关自然无从渲染。
+   * 展开一个分组后才应出现它自己的开关。
+   */
+  const headFor = (node) => node.props?.className === 'ssGroupHead' && node.props?.onContextMenu !== undefined
+  const firstToggle = findAll(grouped, (node) => node.props?.className === 'ssGroupToggle' && typeof node.props?.onClick === 'function')[0]
+  let openedTree = grouped
+  if (firstToggle !== undefined) {
+    firstToggle.props.onClick()
+    openedTree = await settleAll(pageElement)
+  }
+  const switches = findAll(openedTree, (node) => node.props?.['aria-label'] === '启停分组「写作」')
+  check('group switch renders after its group is opened', switches.length === 1, String(switches.length))
 
   const groupHeads = findAll(grouped, (node) => node.props?.className === 'ssGroupHead' && typeof node.props?.onContextMenu === 'function')
   check('groups support right-click context menu', groupHeads.length >= 2, String(groupHeads.length))
 
   /*
-   * First run has no user groups, so the ungrouped bucket must open by itself:
-   * one collapsed bar over a 30-skill catalog is a dead end.
+   * v1.5.1：进场时所有分组一律收起，首次使用也不例外 —— 老版会把「未分组」
+   * 自动展开，现在统一交给用户点开。
    */
   const bare = { ...catalog, groups: [], ungrouped: { id: '__ungrouped__', memberKeys: catalog.skills.map((skill) => skill.key), status: 'on' } }
   globalThis.fetch = async (url) => {
@@ -421,7 +433,9 @@ if (tree !== undefined) {
   // Instances are memoized by position, so a fresh mount needs a distinct path
   // to be read as a new page rather than the previous one re-rendered.
   const barePage = await settleAll({ type: main.component, props, children: [], path: 'bare' })
-  check('a catalog with no groups opens its only bucket', texts(barePage).join(' | ').includes('alpha'), texts(barePage).join(' | ').slice(0, 200))
+  const bareStrings = texts(barePage).join(' | ')
+  check('a catalog with no groups still renders its buckets', bareStrings.includes('DSH 技能'), bareStrings.slice(0, 200))
+  check('even with no groups nothing opens on arrival', findAll(barePage, (node) => node.props?.['aria-expanded'] === true).length === 0, 'a bucket rendered expanded')
 
   /*
    * The menu must escape the list's clipped scroll container. Opening it is

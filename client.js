@@ -1103,9 +1103,8 @@ window.__ModuleLoader__.load({
       const [wsSelected, setWsSelected] = useState(undefined)
       const [query, setQuery] = useState('')
       const [wsQuery, setWsQuery] = useState('')
-      const [expandedGroups, setExpandedGroups] = useState(() => new Set(['fixed:dsh']))
+      const [expandedGroups, setExpandedGroups] = useState(() => new Set())
       const [expandedWs, setExpandedWs] = useState(() => new Set())
-      const [seededWs, setSeededWs] = useState(false)
       const [revision, setRevision] = useState(0)
       const [error, setError] = useState(null)
       const [notice, setNotice] = useState(null)
@@ -1169,15 +1168,11 @@ window.__ModuleLoader__.load({
           setWsSelected((current) => (current !== undefined && allWsSkills.some((s) => s.key === current)
             ? current
             : allWsSkills[0]?.key))
-          if (!seededWs && (value?.workspaces ?? []).length > 0) {
-            setSeededWs(true)
-            setExpandedWs(new Set([value.workspaces[0].id]))
-          }
         }).catch(() => {
           if (active) setWorkspacesData({ workspaces: [] })
         })
         return () => { active = false }
-      }, [revision, seededWs])
+      }, [revision])
 
       useEffect(() => {
         let active = true
