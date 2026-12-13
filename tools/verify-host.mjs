@@ -563,13 +563,14 @@ check('an unknown skill is refused', unknownKey.status === 400, String(unknownKe
  */
 routes.clear()
 const noTranslator = {
-  inject: (_services, run) => run({
+  inject: (services, run) => services.every(name => name === 'webServer') && run({
     effect: (factory) => factory(),
     webServer: { register: (route) => { routes.set(route.path, route.handler); return () => {} } },
   }),
 }
 const bare = await import(`../index.js?no-translator=${Date.now()}`)
 bare.apply(noTranslator, {})
+check('catalog works without translator', (await call('/skill-workshop/catalog')).status === 200)
 // --------------------------------------------------------------- open-folder
 const openedCalls = []
 routes.clear()

@@ -23,7 +23,7 @@
 
 ## 版本
 
-当前稳定版 **1.5.2**，见 [CHANGELOG.md](./CHANGELOG.md)。
+当前稳定版 **1.5.3**，见 [CHANGELOG.md](./CHANGELOG.md)。
 
 ```sh
 # 安装（Desktop profile；Web 端把 desktop 换成 web）
@@ -83,6 +83,7 @@ dsh plugin --profile desktop add dsh-skill-workshop
 - 技能详情页标题行有「翻译」，正文可翻成界面语言；原文始终保留，再点一次切回
 - 简介（`description`）可单独翻译，不必翻整篇正文
 - 走 DSH 自己的 `translator` 服务，默认 Bing 免费端点；provider 在 DSH 设置里选，本插件不另设选择器
+- **翻译是可选能力**：profile 里没启用 `translator` 时，技能库其余功能（列表、编辑、开关、回收站）照常可用，只有点翻译会提示翻译服务不可用
 - 长正文按段落自动分段翻译（DSH 单次上限 4000 字，实测多数技能正文超限）
 
 **技能选择器**

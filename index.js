@@ -1589,7 +1589,14 @@ export function apply(ctx, config = {}) {
    * to mount. Cordis only resolves a service a plugin declares, which is why
    * `ctx.get('translator')` on the outer context returned nothing.
    */
-  ctx.inject(['webServer', 'translator'], (webCtx) => {
+  let liveTranslator
+  ctx.inject(['translator'], (translationCtx) => {
+    translationCtx.effect(() => {
+      liveTranslator = translationCtx.translator
+      return () => { liveTranslator = undefined }
+    }, 'dsh-skill-workshop: translator')
+  })
+  ctx.inject(['webServer'], (webCtx) => {
     /** One route: same-origin check, method guard, JSON answer with a readable failure. */
     const route = (path, methods, run) => webCtx.effect(() => webCtx.webServer.register({
       kind: 'exact',
@@ -1752,7 +1759,7 @@ export function apply(ctx, config = {}) {
         ? String(found.description ?? '')
         : String(found.content ?? '').replace(/^---[\s\S]*?\n---\n?/u, '')
       if (source.trim() === '') throw new Error(field === 'description' ? '这个技能没有简介' : '这个技能没有正文')
-      const service = webCtx.translator
+      const service = liveTranslator
       const translated = await translateFragment(service, source, target, sessionId)
       return { text: translated, source, target, field, chars: source.trim().length }
     })
